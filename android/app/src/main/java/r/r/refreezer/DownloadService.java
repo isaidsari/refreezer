@@ -112,6 +112,8 @@ public class DownloadService extends Service {
         logger.open(context);
         deezer.init(logger, "");
 
+        cleanCoverCache();
+
         //Get DB
         DownloadsDatabase dbHelper = new DownloadsDatabase(getApplicationContext());
         db = dbHelper.getWritableDatabase();
@@ -186,8 +188,86 @@ public class DownloadService extends Service {
         JSONObject album = albumCache.get(albumId);
         if (album != null) return album;
         album = deezer.callPublicAPI("album", albumId);
-        if (!album.has("error")) albumCache.put(albumId, album);
+        JSONObject error = album.optJSONObject("error");
+        if (error == null) {
+            albumCache.put(albumId, album);
+        } else if (error.optInt("code") != 800) {
+            //Rate limit / server error: saving now would leave the file without album artist, label, genre...
+            throw new java.io.IOException("Album metadata unavailable: " + error);
+        }
+        //800 = album doesn't exist (anymore), tracks are saved with what the track has
         return album;
+    }
+
+    final Object albumCoverLock = new Object();
+
+    //Cover of md5_image in the cache (shared by all tracks of an album), downloaded if needed.
+    //null if the track has no cover, IOException if it couldn't be downloaded (network...)
+    File fetchCover(String md5) throws Exception {
+        if (md5 == null || !md5.matches("[0-9a-fA-F]{8,64}")) return null;
+        File dir = new File(getCacheDir(), "covers");
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists())
+            throw new java.io.IOException("Unable to create cover cache");
+        File cached = new File(dir, md5 + "_" + settings.albumArtResolution + ".jpg");
+        if (cached.exists() && SaveFiles.isJpeg(cached)) return cached;
+
+        String res = Integer.toString(settings.albumArtResolution);
+        URL url = new URL("http://e-cdn-images.deezer.com/images/cover/" + md5 + "/" + res + "x" + res + "-000000-80-0-0.jpg");
+        Exception last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            //Unique temporary name, other threads may fetch the same cover at the same time
+            File tmp = new File(dir, md5 + "_" + res + "." + Thread.currentThread().getId() + ".part");
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(20000);
+                connection.setReadTimeout(20000);
+                connection.setRequestMethod("GET");
+                connection.connect();
+                int code = connection.getResponseCode();
+                //No cover for this release
+                if (code == HttpURLConnection.HTTP_NOT_FOUND) return null;
+                if (code != HttpURLConnection.HTTP_OK) throw new java.io.IOException("HTTP " + code);
+                long length = connection.getContentLengthLong();
+                long received = 0;
+                try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buffer = new byte[16 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                        received += read;
+                    }
+                    out.getFD().sync();
+                }
+                if (length >= 0 && received != length)
+                    throw new java.io.IOException("Incomplete cover, " + received + " of " + length + " bytes");
+                if (!SaveFiles.isJpeg(tmp)) throw new java.io.IOException("Cover isn't a JPEG image");
+                if (!tmp.renameTo(cached) && !(cached.exists() && SaveFiles.isJpeg(cached)))
+                    throw new java.io.IOException("Unable to save cover");
+                return cached;
+            } catch (Exception e) {
+                last = e;
+                if (attempt < 3) {
+                    Thread.sleep(2000L * attempt);
+                    long deadline = System.currentTimeMillis() + 60 * 1000;
+                    while (!isNetworkAvailable() && System.currentTimeMillis() < deadline) Thread.sleep(2000);
+                }
+            } finally {
+                tmp.delete();
+                if (connection != null) connection.disconnect();
+            }
+        }
+        throw last;
+    }
+
+    //Covers in the cache are only needed while an album downloads
+    private void cleanCoverCache() {
+        File[] files = new File(getCacheDir(), "covers").listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+        for (File f : files) {
+            if (f.lastModified() < cutoff || f.getName().endsWith(".part")) f.delete();
+        }
     }
 
     boolean isNetworkAvailable() {
@@ -415,6 +495,8 @@ public class DownloadService extends Service {
             if (!download.isUserUploaded()) {
                 try {
                     trackJson = deezer.callPublicAPI("track", download.trackId);
+                    if (trackJson.has("error"))
+                        throw new java.io.IOException("Track metadata unavailable: " + trackJson.get("error"));
                     albumJson = getAlbumJson(Integer.toString(trackJson.getJSONObject("album").getInt("id")));
                 } catch (Exception e) {
                     logger.error("Unable to fetch track and album metadata! " + e, download);
@@ -467,18 +549,40 @@ public class DownloadService extends Service {
                 outFile = new File(download.path);
                 parentDir = new File(outFile.getParent());
             }
-            //File already exists
+            //File already exists. It's replaced (only once the new one is complete) when overwriting
+            //is enabled, or when it's incomplete / untagged (left by older versions)
+            boolean replaceExisting = false;
             if (outFile.exists()) {
-                //Delete if overwriting enabled or incomplete (left by older versions)
-                if (settings.overwriteDownload || !isCompleteFile(outFile, qualityInfo.quality)) {
-                    if (!settings.overwriteDownload)
-                        logger.warn("Existing file looks incomplete, downloading again: " + outFile.getPath(), download);
-                    outFile.delete();
+                if (settings.overwriteDownload) {
+                    replaceExisting = true;
+                } else if (!isCompleteFile(outFile, qualityInfo.quality)) {
+                    logger.warn("Existing file looks incomplete, downloading again: " + outFile.getPath(), download);
+                    replaceExisting = true;
+                } else if (!download.priv && !download.isUserUploaded() && settings.tags.title && !Deezer.hasTitleTag(outFile)) {
+                    logger.warn("Existing file has no tags, downloading again: " + outFile.getPath(), download);
+                    replaceExisting = true;
                 } else {
                     download.state = Download.DownloadState.DONE;
                     exit();
                     return;
                 }
+            }
+
+            //Cover, lyrics and extra metadata are fetched before the audio, a failure here
+            //doesn't waste the download and the file is never saved without them
+            File coverCacheFile = null;
+            if (!download.priv && !download.isUserUploaded()) {
+                if (settings.trackCover || settings.tags.albumArt) {
+                    try {
+                        coverCacheFile = fetchCover(Deezer.optText(trackJson, "md5_image"));
+                    } catch (Exception e) {
+                        logger.error("Error downloading cover! " + e, download);
+                        download.state = Download.DownloadState.ERROR;
+                        exit();
+                        return;
+                    }
+                }
+                fetchLyricsAndContributors();
             }
 
             //Temporary encrypted file, quality in name so a partial file of a different quality is never resumed
@@ -517,8 +621,8 @@ public class DownloadService extends Service {
 
             //Post processing
 
-            //If exists (duplicate download in DB), don't overwrite.
-            if (outFile.exists()) {
+            //If exists (duplicate download in DB, finished meanwhile), don't overwrite.
+            if (!replaceExisting && outFile.exists()) {
                 tmpFile.delete();
                 new File(tmpFile.getPath() + ".etag").delete();
                 download.state = Download.DownloadState.DONE;
@@ -562,106 +666,80 @@ public class DownloadService extends Service {
                 return;
             }
 
-            //Cover & Tags, ignore on user uploaded
-            if (!download.priv && !download.isUserUploaded()) {
-
-                //Download cover for each track (only if it is kept or embedded)
-                File coverFile = new File(outFile.getPath().substring(0, outFile.getPath().lastIndexOf('.')) + ".jpg");
-
-                if (settings.trackCover || settings.tags.albumArt) try {
-                    URL url = new URL("http://e-cdn-images.deezer.com/images/cover/" + trackJson.getString("md5_image") + "/" + Integer.toString(settings.albumArtResolution) + "x" + Integer.toString(settings.albumArtResolution) + "-000000-80-0-0.jpg");
-                    HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-                    //Set headers
-                    connection.setConnectTimeout(20000);
-                    connection.setReadTimeout(20000);
-                    connection.setRequestMethod("GET");
-                    connection.connect();
-                    //Open streams
-                    InputStream inputStream = connection.getInputStream();
-                    OutputStream outputStream = new FileOutputStream(coverFile.getPath());
-                    //Download
-                    byte[] buffer = new byte[4096];
-                    int read = 0;
-                    while ((read = inputStream.read(buffer)) != -1) {
-                        outputStream.write(buffer, 0, read);
-                    }
-                    //On done
-                    try {
-                        inputStream.close();
-                        outputStream.close();
-                        connection.disconnect();
-                    } catch (Exception ignored) {
-                    }
-
-                } catch (Exception e) {
-                    logger.error("Error downloading cover! " + e.toString(), download);
-                    e.printStackTrace();
-                }
-
-                //Lyrics (fetch only when requested)
-                if (settings.downloadLyrics || settings.tags.lyrics) {
-                    try {
-                        lyricsData = deezer.getlyricsNew(download.trackId);
-
-                        if (!lyricsData.isLoaded()) {
-                            if (lyricsData.getErrorMessage() != null) {
-                                logger.error("Error getting lyrics from Pipe API: " + lyricsData.getErrorMessage(), download);
-                                logger.warn("Trying classic API for lyrics");
-                            }
-
-                            JSONObject privateRaw = deezer.callGWAPI("deezer.pageTrack", "{\"sng_id\": \"" + download.trackId + "\"}");
-                            privateJson = privateRaw.getJSONObject("results").getJSONObject("DATA");
-                            if (privateRaw.getJSONObject("results").has("LYRICS")) {
-                                lyricsData = new LyricsClassic(privateRaw.getJSONObject("results").getJSONObject("LYRICS"));
-                            }
-                        }
-                    } catch (Exception e) {
-                        logger.error("Unable to fetch lyrics data! " + e, download);
-                    }
-                }
-
-                if (settings.downloadLyrics) {
-                    if (lyricsData == null || !lyricsData.isSynced()){
-                       logger.warn("No synched lyrics for track, skipping lyrics file" , download);
-                    } else {
-                        try {
-                            String lrcData = Deezer.generateLRC(lyricsData, trackJson);
-                            //Create file
-                            String lrcFilename = outFile.getPath().substring(0, outFile.getPath().lastIndexOf(".") + 1) + "lrc";
-                            FileOutputStream fileOutputStream = new FileOutputStream(lrcFilename);
-                            fileOutputStream.write(lrcData.getBytes());
-                            fileOutputStream.close();
-
-                        } catch (Exception e) {
-                            logger.warn("Error downloading lyrics! " + e.toString(), download);
-                        }
-                    }
-                }
-
-                //Tag
-                try {
-                    deezer.tagTrack(partFile.getPath(), trackJson, albumJson, coverFile.getPath(), lyricsData, privateJson, settings);
-                } catch (Exception e) {
-                    logger.warn("Tagging error: " + e, download);
-                    e.printStackTrace();
-                }
-
-                //Delete cover if disabled
-                if (!settings.trackCover)
-                    coverFile.delete();
-
-                //Album cover
-                if (settings.albumCover)
-                    downloadAlbumCover(albumJson);
-            }
-
-            //Move to final name
-            if (!partFile.renameTo(outFile)) {
-                logger.error("Error renaming file! " + outFile.getPath(), download);
+            //Decrypted data must be the expected format, otherwise (wrong key, error page...) it's garbage
+            if (!download.priv && !SaveFiles.isValidAudio(partFile, outFile.getName())) {
+                logger.error("Downloaded file isn't valid audio, discarding: " + outFile.getPath(), download);
                 partFile.delete();
                 download.state = Download.DownloadState.ERROR;
                 exit();
                 return;
+            }
+
+            //Tags, ignore on user uploaded. Tagging happens on the hidden part file, so the file only
+            //appears under its final name with its tags (music apps index it right away)
+            if (!download.priv && !download.isUserUploaded()) {
+                String coverPath = coverCacheFile == null ? "" : coverCacheFile.getPath();
+                Exception tagError = null;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        deezer.tagTrack(partFile.getPath(), trackJson, albumJson, coverPath, lyricsData, privateJson, settings);
+                        tagError = null;
+                        break;
+                    } catch (Exception e) {
+                        tagError = e;
+                        logger.warn("Tagging error: " + e, download);
+                        e.printStackTrace();
+                    }
+                }
+                if (tagError != null) {
+                    //An untagged file shows as unknown artist/album, fail (and retry) instead of saving it
+                    logger.error("Unable to tag file, not saving it: " + tagError, download);
+                    partFile.delete();
+                    download.state = Download.DownloadState.ERROR;
+                    exit();
+                    return;
+                }
+            }
+
+            //Move to final name
+            if (!partFile.renameTo(outFile)) {
+                //Some file systems don't replace on rename
+                if (!(outFile.delete() && partFile.renameTo(outFile))) {
+                    logger.error("Error renaming file! " + outFile.getPath(), download);
+                    partFile.delete();
+                    download.state = Download.DownloadState.ERROR;
+                    exit();
+                    return;
+                }
+            }
+
+            //Side files, only once the track itself is saved
+            if (!download.priv && !download.isUserUploaded()) {
+                String base = outFile.getPath().substring(0, outFile.getPath().lastIndexOf('.'));
+                //Lyrics file
+                if (settings.downloadLyrics) {
+                    if (lyricsData == null || !lyricsData.isSynced()) {
+                        logger.warn("No synced lyrics for track, skipping lyrics file", download);
+                    } else {
+                        try {
+                            String lrcData = Deezer.generateLRC(lyricsData, trackJson);
+                            SaveFiles.writeAtomically(new File(base + ".lrc"), lrcData.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        } catch (Exception e) {
+                            logger.warn("Error saving lyrics! " + e, download);
+                        }
+                    }
+                }
+                //Track cover
+                if (settings.trackCover && coverCacheFile != null) {
+                    try {
+                        SaveFiles.writeAtomically(new File(base + ".jpg"), SaveFiles.readAll(coverCacheFile));
+                    } catch (Exception e) {
+                        logger.warn("Error saving track cover! " + e, download);
+                    }
+                }
+                //Album cover
+                if (settings.albumCover)
+                    downloadAlbumCover(albumJson, coverCacheFile);
             }
 
             download.state = Download.DownloadState.DONE;
@@ -821,48 +899,67 @@ public class DownloadService extends Service {
         }
 
         //Each track has own album art, this is to download cover.jpg
-        void downloadAlbumCover(JSONObject albumJson) {
-            //Checks
-            if (albumJson == null || !albumJson.has("md5_image")) return;
-            File coverFile = new File(parentDir, "cover.jpg");
-            if (coverFile.exists()) return;
+        void downloadAlbumCover(JSONObject albumJson, File trackCover) {
             //Don't download if doesn't have album
             if (!download.path.matches(".*/.*%album%.*/.*")) return;
-
+            File coverFile = new File(parentDir, "cover.jpg");
+            //Empty cover.jpg was left by older versions when the download failed
+            if (coverFile.exists() && coverFile.length() > 0) return;
             try {
-                //Create to lock
-                coverFile.createNewFile();
-
-                URL url = new URL("http://e-cdn-images.deezer.com/images/cover/" + albumJson.getString("md5_image") + "/" + Integer.toString(settings.albumArtResolution) + "x" + Integer.toString(settings.albumArtResolution) + "-000000-80-0-0.jpg");
-                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-                //Set headers
-                connection.setConnectTimeout(20000);
-                connection.setReadTimeout(20000);
-                connection.setRequestMethod("GET");
-                connection.connect();
-                //Open streams
-                InputStream inputStream = connection.getInputStream();
-                OutputStream outputStream = new FileOutputStream(coverFile.getPath());
-                //Download
-                byte[] buffer = new byte[4096];
-                int read = 0;
-                while ((read = inputStream.read(buffer)) != -1) {
-                    outputStream.write(buffer, 0, read);
-                }
-                //On done
-                try {
-                    inputStream.close();
-                    outputStream.close();
-                    connection.disconnect();
-                } catch (Exception ignored) {
+                String md5 = (albumJson == null || albumJson.has("error")) ? null : Deezer.optText(albumJson, "md5_image");
+                String trackMd5 = Deezer.optText(trackJson, "md5_image");
+                File source = (md5 == null || md5.equals(trackMd5)) ? trackCover : fetchCover(md5);
+                if (source == null) return;
+                synchronized (DownloadService.this.albumCoverLock) {
+                    if (coverFile.exists() && coverFile.length() > 0) return;
+                    SaveFiles.writeAtomically(coverFile, SaveFiles.readAll(source));
                 }
                 //Create .nomedia to not spam gallery
                 if (settings.nomediaFiles)
                     new File(parentDir, ".nomedia").createNewFile();
             } catch (Exception e) {
-                logger.warn("Error downloading album cover! " + e.toString(), download);
-                coverFile.delete();
+                logger.warn("Error saving album cover! " + e.toString(), download);
             }
+        }
+
+        //Fetches lyrics (tag / .lrc) and the private track data (contributors), best effort
+        private void fetchLyricsAndContributors() {
+            if (settings.downloadLyrics || settings.tags.lyrics) {
+                try {
+                    lyricsData = deezer.getlyricsNew(download.trackId);
+                    if (!lyricsData.isLoaded()) {
+                        if (lyricsData.getErrorMessage() != null) {
+                            logger.warn("Error getting lyrics from Pipe API: " + lyricsData.getErrorMessage(), download);
+                            logger.warn("Trying classic API for lyrics");
+                        }
+                        JSONObject results = pageTrack();
+                        if (results != null && results.has("LYRICS"))
+                            lyricsData = new LyricsClassic(results.getJSONObject("LYRICS"));
+                    }
+                } catch (Exception e) {
+                    logger.warn("Unable to fetch lyrics data! " + e, download);
+                }
+            }
+            //Composer, producer etc. are only in the private API
+            if (settings.tags.contributors && privateJson == null) {
+                try {
+                    pageTrack();
+                } catch (Exception e) {
+                    logger.warn("Unable to fetch contributors! " + e, download);
+                }
+            }
+        }
+
+        JSONObject pageTrackResults;
+
+        //deezer.pageTrack results (fetched once), sets privateJson
+        private JSONObject pageTrack() throws Exception {
+            if (pageTrackResults == null) {
+                JSONObject raw = deezer.callGWAPI("deezer.pageTrack", "{\"sng_id\": \"" + download.trackId + "\"}");
+                pageTrackResults = raw.getJSONObject("results");
+                privateJson = pageTrackResults.optJSONObject("DATA");
+            }
+            return pageTrackResults;
         }
 
         void stopDownload() {

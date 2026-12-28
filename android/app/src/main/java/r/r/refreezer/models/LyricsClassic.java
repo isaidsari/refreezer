@@ -9,10 +9,10 @@ public class LyricsClassic extends Lyrics {
     public LyricsClassic(JSONObject json) {
         // Parse lyrics data
         if (json != null) {
-            this.id = json.optString("LYRICS_ID");
-            this.writers = json.optString("LYRICS_WRITERS");
-            this.unsyncedLyrics = json.optString("LYRICS_TEXT");
-            this.copyright = json.optString("LYRICS_COPYRIGHTS");
+            this.id = text(json, "LYRICS_ID");
+            this.writers = text(json, "LYRICS_WRITERS");
+            this.unsyncedLyrics = text(json, "LYRICS_TEXT");
+            this.copyright = text(json, "LYRICS_COPYRIGHTS");
 
             JSONArray syncedJsonArray = json.optJSONArray("LYRICS_SYNC_JSON");
             if (syncedJsonArray != null) {

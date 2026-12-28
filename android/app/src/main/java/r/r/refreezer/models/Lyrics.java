@@ -68,6 +68,14 @@ public abstract class Lyrics {
         this.copyright = copyright;
     }
 
+    //String value, null for missing / JSON null / empty (Android's optString returns "null" for JSON null,
+    //which ended up as lyrics of instrumental tracks)
+    protected static String text(org.json.JSONObject json, String key) {
+        if (json == null || !json.has(key) || json.isNull(key)) return null;
+        String value = json.optString(key, "");
+        return value.trim().isEmpty() ? null : value;
+    }
+
     public Lyrics() {
         this.syncedLyrics = new ArrayList<>();
     }

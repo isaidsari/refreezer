@@ -12,7 +12,7 @@ public class LyricsNew extends Lyrics {
         if (errorsArray != null && errorsArray.length() > 0) {
             JSONObject firstError = errorsArray.optJSONObject(0);
             if (firstError != null) {
-                this.errorMessage = firstError.optString("message");
+                this.errorMessage = text(firstError, "message");
             }
         } else {
             // Parse lyrics data
@@ -22,11 +22,11 @@ public class LyricsNew extends Lyrics {
                 if (trackJson != null) {
                     JSONObject lyricsJson = trackJson.optJSONObject("lyrics");
                     if (lyricsJson != null) {
-                        this.id = lyricsJson.optString("id");
-                        this.writers = lyricsJson.optString("writers");
-                        this.unsyncedLyrics = lyricsJson.optString("text");
+                        this.id = text(lyricsJson, "id");
+                        this.writers = text(lyricsJson, "writers");
+                        this.unsyncedLyrics = text(lyricsJson, "text");
                         this.isExplicit = trackJson.optBoolean("isExplicit");
-                        this.copyright = lyricsJson.optString("copyright");
+                        this.copyright = text(lyricsJson, "copyright");
 
                         JSONArray syncedJsonArray = lyricsJson.optJSONArray("synchronizedLines");
                         if (syncedJsonArray != null) {

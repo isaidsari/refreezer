@@ -13,9 +13,11 @@ public class SynchronizedLyric {
         try {
             if (json.has("milliseconds") && json.has("line")) {
                 this.offset = json.getLong("milliseconds");
-                this.duration = json.getLong("duration");
-                this.text = json.getString("line");
-                this.lrcTimestamp = json.optString("lrcTimestamp", json.optString("lrc_timestamp"));
+                this.duration = json.optLong("duration", 0);
+                this.text = json.isNull("line") ? "" : json.getString("line");
+                String timestamp = json.has("lrcTimestamp") && !json.isNull("lrcTimestamp") ? json.optString("lrcTimestamp")
+                        : (json.has("lrc_timestamp") && !json.isNull("lrc_timestamp") ? json.optString("lrc_timestamp") : null);
+                this.lrcTimestamp = (timestamp == null || timestamp.isEmpty()) ? null : timestamp;
             }
         } catch (JSONException e) {
             // Handle JSON parsing exceptions

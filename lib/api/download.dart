@@ -626,7 +626,16 @@ class DownloadManager {
   //Sanitize filename
   String sanitize(String input) {
     RegExp sanitize = RegExp(r'[\/\\\?\%\*\:\|\"\<\>]');
-    return input.replaceAll(sanitize, '');
+    String out = input
+        .replaceAll(sanitize, '')
+        //Control characters can't be in file names
+        .replaceAll(RegExp(r'[\u0000-\u001F\u007F-\u009F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        //Leading dots would hide the folder
+        .replaceFirst(RegExp(r'^\.+'), '')
+        .trim();
+    return out.isEmpty ? '_' : out;
   }
 
   //Generate track download path
