@@ -1,0 +1,39 @@
+// Proof of concept: runs the app's own download/decrypt/tag code on a plain JVM.
+// The Android-independent sources are copied unchanged from ../android, only tiny shims
+// (android.util.Log/Pair, DownloadLog, DownloadService.DownloadSettings) live in src/main/java.
+plugins {
+    id 'application'
+}
+
+repositories { mavenCentral() }
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+dependencies {
+    implementation 'net.jthink:jaudiotagger:2.2.5'
+    implementation 'org.json:json:20240303'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+def appSrc = '../android/app/src/main/java'
+def sharedSrc = layout.buildDirectory.dir('shared-src')
+
+tasks.register('copySharedSources', Sync) {
+    from(appSrc) {
+        include 'r/r/refreezer/Deezer.java'
+        include 'r/r/refreezer/DeezerDecryptor.java'
+        include 'r/r/refreezer/Id3v24Writer.java'
+        include 'r/r/refreezer/models/**'
+    }
+    into sharedSrc
+}
+
+sourceSets.main.java.srcDir(sharedSrc)
+compileJava.dependsOn copySharedSources
+
+application {
+    mainClass = 'r.r.refreezer.RefreezerCli'
+}
