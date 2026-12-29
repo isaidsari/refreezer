@@ -111,4 +111,16 @@ public final class SaveFiles {
         }
     }
 
+
+    //.lrc files have no declared encoding, players guess it. A UTF-8 BOM makes them read
+    //Turkish and other non-Latin text correctly instead of guessing Latin-1/Windows-1254
+    static byte[] lrcBytes(String lrc) {
+        byte[] text = lrc.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] out = new byte[text.length + 3];
+        out[0] = (byte) 0xEF;
+        out[1] = (byte) 0xBB;
+        out[2] = (byte) 0xBF;
+        System.arraycopy(text, 0, out, 3, text.length);
+        return out;
+    }
 }

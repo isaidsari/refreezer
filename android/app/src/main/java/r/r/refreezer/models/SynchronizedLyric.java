@@ -8,6 +8,8 @@ public class SynchronizedLyric {
     private long duration; // in milliseconds
     private String text;
     private String lrcTimestamp;
+    //Line had a time and text
+    private boolean valid = false;
 
     public SynchronizedLyric(JSONObject json) {
         try {
@@ -18,6 +20,7 @@ public class SynchronizedLyric {
                 String timestamp = json.has("lrcTimestamp") && !json.isNull("lrcTimestamp") ? json.optString("lrcTimestamp")
                         : (json.has("lrc_timestamp") && !json.isNull("lrc_timestamp") ? json.optString("lrc_timestamp") : null);
                 this.lrcTimestamp = (timestamp == null || timestamp.isEmpty()) ? null : timestamp;
+                this.valid = true;
             }
         } catch (JSONException e) {
             // Handle JSON parsing exceptions
@@ -26,6 +29,10 @@ public class SynchronizedLyric {
     }
 
     // Getters
+    public boolean isValid() {
+        return valid;
+    }
+
     public long getOffset() {
         return offset;
     }

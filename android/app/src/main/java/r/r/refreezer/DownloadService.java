@@ -723,7 +723,7 @@ public class DownloadService extends Service {
                     } else {
                         try {
                             String lrcData = Deezer.generateLRC(lyricsData, trackJson);
-                            SaveFiles.writeAtomically(new File(base + ".lrc"), lrcData.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            SaveFiles.writeAtomically(new File(base + ".lrc"), SaveFiles.lrcBytes(lrcData));
                         } catch (Exception e) {
                             logger.warn("Error saving lyrics! " + e, download);
                         }
@@ -925,19 +925,36 @@ public class DownloadService extends Service {
         //Fetches lyrics (tag / .lrc) and the private track data (contributors), best effort
         private void fetchLyricsAndContributors() {
             if (settings.downloadLyrics || settings.tags.lyrics) {
-                try {
-                    lyricsData = deezer.getlyricsNew(download.trackId);
-                    if (!lyricsData.isLoaded()) {
-                        if (lyricsData.getErrorMessage() != null) {
-                            logger.warn("Error getting lyrics from Pipe API: " + lyricsData.getErrorMessage(), download);
-                            logger.warn("Trying classic API for lyrics");
+                //"No lyrics" is fine, but a failed request (network, session) is retried,
+                //otherwise the file would be saved without lyrics it should have
+                for (int attempt = 1; attempt <= 3; attempt++) {
+                    try {
+                        lyricsData = deezer.getlyricsNew(download.trackId);
+                        if (!lyricsData.isLoaded()) {
+                            if (lyricsData.getErrorMessage() != null) {
+                                logger.warn("Error getting lyrics from Pipe API: " + lyricsData.getErrorMessage(), download);
+                                logger.warn("Trying classic API for lyrics");
+                            }
+                            JSONObject results = pageTrack();
+                            if (results.has("LYRICS") && !results.isNull("LYRICS"))
+                                lyricsData = new LyricsClassic(results.getJSONObject("LYRICS"));
                         }
-                        JSONObject results = pageTrack();
-                        if (results != null && results.has("LYRICS"))
-                            lyricsData = new LyricsClassic(results.getJSONObject("LYRICS"));
+                        break;
+                    } catch (Exception e) {
+                        pageTrackResults = null;
+                        if (attempt == 3) {
+                            logger.error("Unable to fetch lyrics, saving without them: " + e, download);
+                            lyricsData = null;
+                        } else {
+                            logger.warn("Unable to fetch lyrics, retrying: " + e, download);
+                            try {
+                                Thread.sleep(3000L * attempt);
+                            } catch (InterruptedException ignored) {
+                                break;
+                            }
+                            waitForNetwork();
+                        }
                     }
-                } catch (Exception e) {
-                    logger.warn("Unable to fetch lyrics data! " + e, download);
                 }
             }
             //Composer, producer etc. are only in the private API

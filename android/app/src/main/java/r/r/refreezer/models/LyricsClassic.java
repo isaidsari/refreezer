@@ -20,7 +20,8 @@ public class LyricsClassic extends Lyrics {
                     JSONObject syncedJson = syncedJsonArray.optJSONObject(i);
                     if ( syncedJson != null) {
                         SynchronizedLyric lyric = new SynchronizedLyric(syncedJson);
-                        if (lyric.getOffset() != 0) { // Assuming 0 is not a valid offset
+                        //A line at 0 ms is valid (first line of some songs), only skip lines that didn't parse
+                        if (lyric.isValid()) {
                             syncedLyrics.add(lyric);
                         }
                     }

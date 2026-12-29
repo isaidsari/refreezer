@@ -629,7 +629,7 @@ public class Deezer {
         if (bpm != null) tag.setField(FieldKey.BPM, bpm);
         if (lyrics != null) {
             try {
-                tag.setField(FieldKey.LYRICS, lyrics);
+                tag.setField(FieldKey.LYRICS, Id3v24Writer.cleanMultiline(lyrics));
             } catch (Exception e) {
                 Log.w("WARN", "Error adding unsynced lyrics!");
             }
@@ -723,29 +723,31 @@ public class Deezer {
     public static String generateLRC(Lyrics lyricsData, JSONObject publicTrack) throws Exception {
         StringBuilder output = new StringBuilder();
 
-        //Create metadata
-        String title = publicTrack.getString("title");
-        String album = publicTrack.getJSONObject("album").getString("title");
-        StringBuilder artists = new StringBuilder();
-        for (int i=0; i<publicTrack.getJSONArray("contributors").length(); i++) {
-            artists.append(", ").append(publicTrack.getJSONArray("contributors").getJSONObject(i).getString("name"));
-        }
-        //Write metadata
-        output.append("[ar:").append(artists.substring(2)).append("]\r\n[al:").append(album).append("]\r\n[ti:").append(title).append("]\r\n");
+        //Metadata, same text rules as the tags (NFC, no control characters)
+        output.append("[ar:").append(Id3v24Writer.clean(String.join(", ", contributorNames(publicTrack)))).append("]\r\n");
+        output.append("[al:").append(Id3v24Writer.clean(optText(publicTrack.optJSONObject("album"), "title"))).append("]\r\n");
+        output.append("[ti:").append(Id3v24Writer.clean(optText(publicTrack, "title"))).append("]\r\n");
+        int duration = publicTrack.optInt("duration", 0);
+        if (duration > 0)
+            output.append(String.format(java.util.Locale.ROOT, "[length:%02d:%02d]\r\n", duration / 60, duration % 60));
 
-        //Get lyrics
-        int counter = 0;
-        if (lyricsData.getSyncedLyrics() != null){
-            for (int i=0; i<lyricsData.getSyncedLyrics().size(); i++) {
-                SynchronizedLyric lyric = lyricsData.getSyncedLyrics().get(i);
-                if (lyric.getLrcTimestamp() != null && lyric.getText() != null) {
-                    output.append(lyric.getLrcTimestamp()).append(lyric.getText()).append("\r\n");
-                    counter += 1;
-                }
+        //Lines, timestamp built from milliseconds if Deezer didn't send one
+        if (lyricsData.getSyncedLyrics() != null) {
+            for (SynchronizedLyric lyric : lyricsData.getSyncedLyrics()) {
+                if (lyric.getText() == null) continue;
+                String timestamp = lyric.getLrcTimestamp();
+                if (timestamp == null || !timestamp.matches("\\[\\d+:\\d{2}(\\.\\d{1,3})?]"))
+                    timestamp = lrcTimestamp(lyric.getOffset());
+                output.append(timestamp).append(Id3v24Writer.clean(lyric.getText())).append("\r\n");
             }
         }
-        
         return output.toString();
+    }
+
+    //[mm:ss.xx]
+    static String lrcTimestamp(long ms) {
+        if (ms < 0) ms = 0;
+        return String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]", ms / 60000, (ms / 1000) % 60, (ms % 1000) / 10);
     }
 
     static class QualityInfo {
