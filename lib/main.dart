@@ -109,7 +109,8 @@ class _ReFreezerAppState extends State<ReFreezerApp> {
         onPopInvokedWithResult: (bool didPop, Object? result) async {
           // When at least 1 layer inside a custom navigator screen,
           // let the back button move back down the custom navigator stack
-          if (customNavigatorKey.currentState!.canPop()) {
+          // (there is none on the login screen)
+          if (customNavigatorKey.currentState?.canPop() ?? false) {
             await customNavigatorKey.currentState!.maybePop();
             return;
           }
