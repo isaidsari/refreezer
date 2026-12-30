@@ -77,6 +77,9 @@ void main() {
   test('settings of the previous version survive', () {
     final Map<String, dynamic> before = jsonDecode(old);
     final after = jsonDecode(jsonEncode(Settings.fromJson(jsonDecode(old)).toJson()));
+    //Replaced by coverColors, which is on by default
+    expect(before.remove('useArtColor'), false);
+    expect(after['coverColors'], true);
     for (final k in before.keys) {
       expect(after[k], before[k], reason: k);
     }

@@ -160,12 +160,9 @@ extension TrackImportStateExtension on TrackImportState {
   Widget get icon {
     switch (this) {
       case TrackImportState.ERROR:
-        return const Icon(
-          Icons.error,
-          color: Colors.red,
-        );
+        return const Icon(Icons.error_rounded, color: Color(0xffe5484d));
       case TrackImportState.OK:
-        return const Icon(Icons.done, color: Colors.green);
+        return const Icon(Icons.check_circle_rounded, color: Color(0xff30a46c));
       default:
         return const SizedBox(width: 0, height: 0);
     }

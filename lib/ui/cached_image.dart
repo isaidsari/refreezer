@@ -1,139 +1,107 @@
 import 'package:material_ui/material_ui.dart';
-import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
-import '../translations.i18n.dart';
+
+import '../api/definitions.dart';
 import 'theme/cover_palette.dart';
-import 'widgets/image_viewer.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
+/// Colors of the covers seen so far
 class ImagesDatabase {
-  /*
-  !!! Using the wrappers so i don't have to rewrite most of the code, because of migration to cached network image
-  */
-
-  void saveImage(String url) {
-    CachedNetworkImageProvider(url);
-  }
-
   final Map<String, Future<CoverPalette>> _palettes = {};
+  final Map<String, CoverPalette> _known = {};
+
+  CoverPalette? knownPalette(String url) => _known[url];
 
   Future<CoverPalette> getPalette(String url) {
     return _palettes.putIfAbsent(url, () async {
       try {
-        return await CoverPalette.fromProvider(CachedNetworkImageProvider(url));
+        return _known[url] = await CoverPalette.fromProvider(
+          coverProvider(url),
+        );
       } catch (_) {
         _palettes.remove(url);
         rethrow;
       }
     });
   }
-
-  Future<Color> getPrimaryColor(String url) async {
-    CoverPalette palette = await getPalette(url);
-    return palette.accent ?? palette.dominant;
-  }
 }
 
-class CachedImage extends StatefulWidget {
+ImageProvider coverProvider(String url) =>
+    (url.startsWith('http') ? CachedNetworkImageProvider(url) : AssetImage(url))
+        as ImageProvider;
+
+/// Picture from the network (kept on the device) or from the assets
+class CachedImage extends StatelessWidget {
   final String url;
   final double? width;
   final double? height;
-  final bool circular;
-  final bool fullThumb;
-  final bool rounded;
 
-  const CachedImage(
-      {super.key,
-      required this.url,
-      this.height,
-      this.width,
-      this.circular = false,
-      this.fullThumb = false,
-      this.rounded = false});
+  const CachedImage({super.key, required this.url, this.width, this.height});
 
-  @override
-  _CachedImageState createState() => _CachedImageState();
-}
-
-class _CachedImageState extends State<CachedImage> {
   @override
   Widget build(BuildContext context) {
-    if (widget.rounded) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8.0),
-        child: CachedImage(
-            url: widget.url,
-            height: widget.height,
-            width: widget.width,
-            circular: false,
-            rounded: false,
-            fullThumb: widget.fullThumb),
-      );
-    }
-
-    if (widget.circular) {
-      return ClipOval(
-          child: CachedImage(
-        url: widget.url,
-        height: widget.height,
-        width: widget.width,
-        circular: false,
-        rounded: false,
-        fullThumb: widget.fullThumb,
-      ));
-    }
-
-    if (!widget.url.startsWith('http')) {
-      return Image.asset(
-        widget.url,
-        width: widget.width,
-        height: widget.height,
-      );
+    final empty = NoCover(width: width, height: height);
+    if (url.isEmpty) return empty;
+    if (!url.startsWith('http')) {
+      return Image.asset(url, width: width, height: height, fit: BoxFit.cover);
     }
 
     //Decode at displayed size instead of full image size (less memory and decoding while scrolling)
-    double dpr = MediaQuery.devicePixelRatioOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     return CachedNetworkImage(
-      imageUrl: widget.url,
-      width: widget.width,
-      height: widget.height,
-      memCacheWidth: (widget.width != null && widget.width!.isFinite) ? (widget.width! * dpr).round() : null,
-      placeholder: (context, url) {
-        if (widget.fullThumb) {
-          return Image.asset(
-            'assets/cover.jpg',
-            width: widget.width,
-            height: widget.height,
-          );
-        }
-        return Image.asset('assets/cover_thumb.jpg', width: widget.width, height: widget.height);
-      },
-      errorWidget: (context, url, error) =>
-          Image.asset('assets/cover_thumb.jpg', width: widget.width, height: widget.height),
+      imageUrl: url,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      memCacheWidth: (width != null && width!.isFinite)
+          ? (width! * dpr).round()
+          : null,
+      fadeInDuration: const Duration(milliseconds: 200),
+      placeholder: (context, url) => empty,
+      errorWidget: (context, url, error) => empty,
     );
   }
 }
 
-class ZoomableImage extends StatelessWidget {
-  final String url;
-  final bool rounded;
+/// In place of a cover that is loading or missing
+class NoCover extends StatelessWidget {
   final double? width;
-
-  const ZoomableImage({super.key, required this.url, this.rounded = false, this.width});
+  final double? height;
+  final IconData icon;
+  const NoCover({
+    super.key,
+    this.width,
+    this.height,
+    this.icon = Icons.music_note_rounded,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(
-        child: Semantics(
-          label: 'Album art'.i18n,
-          child: CachedImage(
-            url: url,
-            rounded: rounded,
-            width: width,
-            fullThumb: true,
-          ),
+    final c = Theme.of(context).colorScheme;
+    return Container(
+      width: width,
+      height: height,
+      color: c.surfaceContainerHighest,
+      child: LayoutBuilder(
+        builder: (context, box) => Icon(
+          icon,
+          size:
+              (box.biggest.shortestSide.isFinite
+                  ? box.biggest.shortestSide
+                  : 48) *
+              .4,
+          color: c.onSurfaceVariant.withValues(alpha: .6),
         ),
-        onPressed: () => ImageViewer.open(context, url));
+      ),
+    );
   }
+}
+
+extension CoverSizes on ImageDetails {
+  /// Sharp enough for a card. Offline items only know the address they were
+  /// saved with
+  String? get card => imageHash != null && type != null
+      ? customUrl('400', '400')
+      : (full ?? thumb);
 }

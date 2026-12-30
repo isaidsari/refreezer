@@ -9,7 +9,9 @@ import '../api/download.dart';
 import '../translations.i18n.dart';
 import '../utils/file_utils.dart';
 import 'elements.dart';
-import 'cached_image.dart';
+import 'theme/look.dart';
+import 'widgets/cover.dart';
+import 'widgets/page.dart';
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -95,7 +97,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       if (e['action'] == 'onProgress') {
         setState(() {
           for (Map su in e['data']) {
-            downloads.firstWhere((d) => d.id == su['id'], orElse: () => Download()).updateFromJson(su);
+            downloads
+                .firstWhere((d) => d.id == su['id'], orElse: () => Download())
+                .updateFromJson(su);
           }
           _split();
         });
@@ -112,100 +116,162 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     super.dispose();
   }
 
-  Widget _header(String text) => Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 24.0, fontWeight: FontWeight.bold),
-      );
+  Widget _header(String title, int count, {required Widget action}) =>
+      SectionTitle('$title  $count', trailing: action);
+
+  Widget _clear(String label, List<DownloadState> states) =>
+      TextButton(onPressed: () => _removeByStates(states), child: Text(label));
 
   Widget _tile(Download d) => DownloadTile(
-        d,
-        key: ValueKey(d.id),
-        updateCallback: () => _removeLocal((x) => x.id == d.id),
-      );
+    d,
+    key: ValueKey(d.id),
+    updateCallback: () => _removeLocal((x) => x.id == d.id),
+  );
+
+  void _startStop() {
+    setState(() {
+      if (downloadManager.running) {
+        downloadManager.stop();
+      } else {
+        downloadManager.start();
+      }
+    });
+  }
+
+  Widget _state(BuildContext context) {
+    final c = context.colors;
+    final running = downloadManager.running;
+    final waiting = downloading.length + queued.length;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        context.look.margin - 6,
+        4,
+        context.look.margin - 6,
+        0,
+      ),
+      child: Material(
+        color: c.secondaryContainer,
+        shape: rounded(context.look.groupRadius),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$waiting',
+                      style: context.texts.headlineMedium!.copyWith(
+                        color: c.onSecondaryContainer,
+                      ),
+                    ),
+                    Text(
+                      'Queued'.i18n,
+                      style: context.texts.bodySmall!.copyWith(
+                        color: c.onSecondaryContainer.withValues(alpha: .8),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: _startStop,
+                icon: Icon(
+                  running ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                ),
+                label: Text(running ? 'Stop'.i18n : 'Start'.i18n),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     //Flat list of item builders, ListView.builder only builds the visible ones
     List<Widget Function()> items = [
-      () => Container(height: 2.0),
+      () => _state(context),
+      if (downloading.isNotEmpty) () => const SizedBox(height: 14),
       for (Download d in downloading) () => _tile(d),
-      () => Container(height: 8.0),
 
       //Queued
-      if (queued.isNotEmpty) () => _header('Queued'.i18n),
-      for (Download d in queued) () => _tile(d),
       if (queued.isNotEmpty)
-        () => ListTile(
-              title: Text('Clear queue'.i18n),
-              leading: const Icon(Icons.delete),
-              onTap: () => _removeByStates([DownloadState.NONE]),
-            ),
+        () => _header(
+          'Queued'.i18n,
+          queued.length,
+          action: _clear('Clear'.i18n, [DownloadState.NONE]),
+        ),
+      for (Download d in queued) () => _tile(d),
 
       //Failed
-      if (failed.isNotEmpty) () => _header('Failed'.i18n),
+      if (failed.isNotEmpty)
+        () => _header(
+          'Failed'.i18n,
+          failed.length,
+          action: _clear('Clear'.i18n, [
+            DownloadState.ERROR,
+            DownloadState.DEEZER_ERROR,
+          ]),
+        ),
       for (Download d in failed) () => _tile(d),
       //Restart failed
       if (failed.isNotEmpty)
         () => ListTile(
-              title: Text('Restart failed downloads'.i18n),
-              leading: const Icon(Icons.restore),
-              onTap: () async {
-                await downloadManager.retryDownloads();
-                await _load();
-              },
+          title: Text(
+            'Restart failed downloads'.i18n,
+            style: context.texts.labelLarge!.copyWith(
+              color: context.colors.primary,
             ),
-      if (failed.isNotEmpty)
-        () => ListTile(
-              title: Text('Clear failed'.i18n),
-              leading: const Icon(Icons.delete),
-              onTap: () => _removeByStates([DownloadState.ERROR, DownloadState.DEEZER_ERROR]),
-            ),
+          ),
+          leading: SizedBox(
+            width: context.look.tileCover + 4,
+            child: Icon(Icons.refresh_rounded, color: context.colors.primary),
+          ),
+          onTap: () async {
+            await downloadManager.retryDownloads();
+            await _load();
+          },
+        ),
 
       //Finished
-      if (finished.isNotEmpty) () => _header('Done'.i18n),
-      for (Download d in finished) () => _tile(d),
       if (finished.isNotEmpty)
-        () => ListTile(
-              title: Text('Clear downloads history'.i18n),
-              leading: const Icon(Icons.delete),
-              onTap: () => _removeByStates([DownloadState.DONE]),
-            ),
+        () => _header(
+          'Done'.i18n,
+          finished.length,
+          action: _clear('Clear'.i18n, [DownloadState.DONE]),
+        ),
+      for (Download d in finished) () => _tile(d),
     ];
 
     return Scaffold(
-        appBar: FreezerAppBar(
-          'Downloads'.i18n,
-          actions: [
-            IconButton(
-              icon: Icon(
-                Icons.delete_sweep,
-                semanticLabel: 'Clear all'.i18n,
-              ),
-              onPressed: () => _removeByStates(
-                  [DownloadState.ERROR, DownloadState.DEEZER_ERROR, DownloadState.DONE, DownloadState.NONE]),
+      appBar: FreezerAppBar(
+        'Downloads'.i18n,
+        actions: [
+          IconButton(
+            icon: Icon(
+              Icons.delete_sweep_rounded,
+              semanticLabel: 'Clear all'.i18n,
             ),
-            IconButton(
-              icon: Icon(
-                downloadManager.running ? Icons.stop : Icons.play_arrow,
-                semanticLabel: downloadManager.running ? 'Stop'.i18n : 'Start'.i18n,
-              ),
-              onPressed: () {
-                setState(() {
-                  if (downloadManager.running) {
-                    downloadManager.stop();
-                  } else {
-                    downloadManager.start();
-                  }
-                });
-              },
-            )
-          ],
-        ),
-        body: ListView.builder(
+            onPressed: () => _removeByStates([
+              DownloadState.ERROR,
+              DownloadState.DEEZER_ERROR,
+              DownloadState.DONE,
+              DownloadState.NONE,
+            ]),
+          ),
+        ],
+      ),
+      body: SideSafe(
+        child: ListView.builder(
+          padding: EdgeInsets.only(bottom: BottomGap.of(context)),
           itemCount: items.length,
           itemBuilder: (context, i) => items[i](),
-        ));
+        ),
+      ),
+    );
   }
 }
 
@@ -217,14 +283,15 @@ class DownloadTile extends StatelessWidget {
   String subtitle() {
     String out = '';
 
-    if (download.state != DownloadState.DOWNLOADING && download.state != DownloadState.POST) {
+    if (download.state != DownloadState.DOWNLOADING &&
+        download.state != DownloadState.POST) {
       //Download type
       if (download.private ?? false) {
         out += 'Offline'.i18n;
       } else {
         out += 'External'.i18n;
       }
-      out += ' | ';
+      out += ' · ';
     }
 
     if (download.state == DownloadState.POST) {
@@ -238,80 +305,101 @@ class DownloadTile extends StatelessWidget {
 
     //Downloading show progress
     if (download.state == DownloadState.DOWNLOADING) {
-      out += ' | ${filesize(download.received, 2)} / ${filesize(download.filesize, 2)}';
-      double progress = download.received!.toDouble() / download.filesize!.toDouble();
-      out += ' ${(progress * 100.0).toStringAsFixed(2)}%';
+      out +=
+          ' · ${filesize(download.received, 2)} / ${filesize(download.filesize, 2)}';
     }
 
     return out;
   }
 
   Future onClick(BuildContext context) async {
-    if (download.state != DownloadState.DOWNLOADING && download.state != DownloadState.POST) {
+    if (download.state != DownloadState.DOWNLOADING &&
+        download.state != DownloadState.POST) {
       showDialog(
-          context: context,
-          builder: (context) {
-            return AlertDialog(
-              title: Text('Delete'.i18n),
-              content: Text('Are you sure you want to delete this download?'.i18n),
-              actions: [
-                TextButton(
-                  child: Text('Cancel'.i18n),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                TextButton(
-                  child: Text('Delete'.i18n),
-                  onPressed: () async {
-                    await downloadManager.removeDownload(download.id!);
-                    updateCallback();
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                )
-              ],
-            );
-          });
+        context: context,
+        builder: (context) {
+          return AlertDialog(
+            title: Text('Delete'.i18n),
+            content: Text(
+              'Are you sure you want to delete this download?'.i18n,
+            ),
+            actions: [
+              TextButton(
+                child: Text('Cancel'.i18n),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              TextButton(
+                child: Text('Delete'.i18n),
+                onPressed: () async {
+                  await downloadManager.removeDownload(download.id!);
+                  updateCallback();
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+              ),
+            ],
+          );
+        },
+      );
     }
   }
 
   //Trailing icon with state
-  Widget trailing() {
+  Widget? trailing(BuildContext context) {
+    final c = context.colors;
     switch (download.state) {
       case DownloadState.NONE:
-        return const Icon(
-          Icons.query_builder,
-        );
+        return const Icon(Icons.schedule_rounded);
       case DownloadState.DOWNLOADING:
-        return const Icon(Icons.download_rounded);
-      case DownloadState.POST:
-        return const Icon(Icons.miscellaneous_services);
-      case DownloadState.DONE:
-        return const Icon(
-          Icons.done,
-          color: Colors.green,
+        final size = download.filesize ?? 0;
+        if (size <= 0) return null;
+        final percent = (download.received ?? 0) / size * 100;
+        return Text(
+          '${percent.clamp(0, 100).round()}%',
+          style: context.texts.labelLarge!.copyWith(color: c.primary),
         );
+      case DownloadState.POST:
+        return const Icon(Icons.auto_fix_high_rounded);
+      case DownloadState.DONE:
+        return Icon(Icons.check_circle_rounded, color: c.primary);
       case DownloadState.DEEZER_ERROR:
-        return const Icon(Icons.error, color: Colors.blue);
+        return Icon(Icons.block_rounded, color: c.error);
       case DownloadState.ERROR:
-        return const Icon(Icons.error, color: Colors.red);
+        return Icon(Icons.error_rounded, color: c.error);
       default:
-        return Container();
+        return null;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        ListTile(
-          title: Text(download.title!),
-          leading: CachedImage(url: download.image!, width: 48),
-          subtitle: Text(subtitle(), maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: trailing(),
-          onTap: () => onClick(context),
-        ),
-        if (download.state == DownloadState.DOWNLOADING) LinearProgressIndicator(value: download.progress),
-        if (download.state == DownloadState.POST) const LinearProgressIndicator(),
-      ],
+    final active =
+        download.state == DownloadState.DOWNLOADING ||
+        download.state == DownloadState.POST;
+    return ListTile(
+      minTileHeight: 72,
+      title: Text(
+        download.title ?? '',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      leading: Cover(download.image, size: context.look.tileCover + 4),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(subtitle(), maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (active)
+            Padding(
+              padding: const EdgeInsets.only(top: 7, bottom: 2),
+              child: LinearProgressIndicator(
+                value: download.state == DownloadState.DOWNLOADING
+                    ? download.progress
+                    : null,
+              ),
+            ),
+        ],
+      ),
+      trailing: trailing(context),
+      onTap: active ? null : () => onClick(context),
     );
   }
 }
@@ -328,7 +416,10 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
 
   //Load log from file
   Future _load() async {
-    String path = p.join((await getExternalStorageDirectory())!.path, 'download.log');
+    String path = p.join(
+      (await getExternalStorageDirectory())!.path,
+      'download.log',
+    );
     File file = File(path);
     if (await file.exists()) {
       String d = await file.readAsString();
@@ -354,18 +445,20 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-        appBar: FreezerAppBar('Download Log'.i18n),
-        body: ListView.builder(
+      appBar: FreezerAppBar('Download Log'.i18n),
+      body: SideSafe(
+        child: ListView.builder(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, BottomGap.of(context)),
           itemCount: data.length,
-          itemBuilder: (context, i) {
-            return Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Text(
-                data[i],
-                style: TextStyle(fontSize: 14.0, color: color(data[i])),
-              ),
-            );
-          },
-        ));
+          itemBuilder: (context, i) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              data[i],
+              style: context.texts.bodySmall!.copyWith(color: color(data[i])),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

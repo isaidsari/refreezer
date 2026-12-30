@@ -20,6 +20,9 @@ import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/error.dart';
 import '../utils/version.dart';
+import 'theme/look.dart';
+import 'widgets/page.dart';
+import 'widgets/states.dart';
 
 class UpdaterScreen extends StatefulWidget {
   const UpdaterScreen({super.key});
@@ -72,24 +75,30 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
       });
     } catch (e, st) {
       Logger.root.severe('Failed to load latest release', e, st);
-      _error = true;
-      _loading = false;
+      if (mounted) {
+        setState(() {
+          _error = true;
+          _loading = false;
+        });
+      }
     }
   }
 
   ReFreezerDownload? get _versionDownload {
     return _latestRelease?.downloads.firstWhereOrNull(
-      (d) => d.architectures
-          .any((arch) => arch.toLowerCase() == _arch?.toLowerCase()),
+      (d) => d.architectures.any(
+        (arch) => arch.toLowerCase() == _arch?.toLowerCase(),
+      ),
     );
   }
 
   Future _download() async {
     if (!await _hasInstallPackagesPermission()) {
       Fluttertoast.showToast(
-          msg: 'Permission denied, download canceled!'.i18n,
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.BOTTOM);
+        msg: 'Permission denied, download canceled!'.i18n,
+        toastLength: Toast.LENGTH_LONG,
+        gravity: ToastGravity.BOTTOM,
+      );
       setState(() {
         _progress = 0.0;
         _buttonEnabled = true;
@@ -104,12 +113,15 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
       }
       //Start request
       http.Client client = http.Client();
-      http.StreamedResponse res =
-          await client.send(http.Request('GET', Uri.parse(url)));
+      http.StreamedResponse res = await client.send(
+        http.Request('GET', Uri.parse(url)),
+      );
       int? size = res.contentLength;
       //Open file
-      String path =
-          p.join((await getExternalStorageDirectory())!.path, 'update.apk');
+      String path = p.join(
+        (await getExternalStorageDirectory())!.path,
+        'update.apk',
+      );
       File file = File(path);
       IOSink fileSink = file.openWrite();
       //Update progress
@@ -130,9 +142,10 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
     } catch (e) {
       Logger.root.severe('Failed to download latest release file', e);
       Fluttertoast.showToast(
-          msg: 'Download failed!'.i18n,
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.BOTTOM);
+        msg: 'Download failed!'.i18n,
+        toastLength: Toast.LENGTH_LONG,
+        gravity: ToastGravity.BOTTOM,
+      );
       setState(() {
         _progress = 0.0;
         _buttonEnabled = true;
@@ -149,108 +162,72 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-        appBar: FreezerAppBar('Updates'.i18n),
-        body: ListView(
-          children: [
-            if (_error) const ErrorScreen(),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(8.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [CircularProgressIndicator()],
-                ),
-              ),
-            if (!_error &&
-                !_loading &&
-                (_latestRelease?.version ?? Version(0, 0, 0)) <=
-                    _currentVersion)
-              Center(
-                  child: Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Text('You are running latest version!'.i18n,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 26.0)),
-              )),
-            if (!_error &&
-                !_loading &&
-                (_latestRelease?.version ?? Version(0, 0, 0)) > _currentVersion)
-              Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(8.0),
-                    child: Text(
-                      'New update available!'.i18n +
-                          ' ' +
-                          _latestRelease!.version.toString(),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 20.0, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  Text(
-                    'Current version: ' + _currentVersion.toString(),
-                    style: const TextStyle(
-                        fontSize: 14.0, fontStyle: FontStyle.italic),
-                  ),
-                  Container(height: 8.0),
-                  const FreezerDivider(),
-                  Container(height: 8.0),
-                  const Text(
-                    'Changelog',
-                    style:
-                        TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
-                  ),
-                  Container(height: 8.0),
-                  const FreezerDivider(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Container(
-                      constraints: const BoxConstraints(
-                          maxHeight: 350 // Screen Title height, ...
-                          ),
-                      child: Markdown(
-                        data: _latestRelease?.changelog ?? '',
-                        shrinkWrap: true,
-                      ),
-                    ),
-                  ),
-                  const FreezerDivider(),
-                  Container(height: 8.0),
-                  //Available download
-                  if (_versionDownload != null)
-                    Column(children: [
-                      ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Theme.of(context).primaryColor,
-                          ),
-                          onPressed: _buttonEnabled
-                              ? () {
-                                  setState(() => _buttonEnabled = false);
-                                  _download();
-                                }
-                              : null,
-                          child: Text(
-                              'Download'.i18n + ' (${_versionDownload?.abi})')),
-                      Padding(
-                        padding: const EdgeInsets.all(8.0),
-                        child: LinearProgressIndicator(
-                          value: _progress,
-                          color: Theme.of(context).primaryColor,
-                        ),
-                      )
-                    ]),
-                  //Unsupported arch
-                  if (_versionDownload == null)
-                    Text(
-                      'Unsupported platform!'.i18n + ' $_arch',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 16.0),
-                    )
-                ],
-              )
-          ],
-        ));
+      appBar: FreezerAppBar('Updates'.i18n),
+      body: SideSafe(child: _body(context)),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    if (_error) return const ErrorScreen();
+    if (_loading) return const Loading();
+    if (_latestRelease!.version <= _currentVersion) {
+      return EmptyState(
+        Icons.verified_rounded,
+        'You are running latest version!'.i18n,
+      );
+    }
+
+    final c = context.colors;
+    final muted = context.texts.bodyMedium!.copyWith(color: c.onSurfaceVariant);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        context.look.margin,
+        8,
+        context.look.margin,
+        BottomGap.of(context),
+      ),
+      children: [
+        Text('New update available!'.i18n, style: context.texts.headlineSmall),
+        const SizedBox(height: 4),
+        Text('$_currentVersion → ${_latestRelease!.version}', style: muted),
+        const SizedBox(height: 18),
+        //Available download
+        if (_versionDownload != null)
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(54),
+            ),
+            onPressed: _buttonEnabled
+                ? () {
+                    setState(() => _buttonEnabled = false);
+                    _download();
+                  }
+                : null,
+            icon: const Icon(Icons.download_rounded),
+            label: Text('Download'.i18n + ' (${_versionDownload?.abi})'),
+          )
+        //Unsupported arch
+        else
+          Text(
+            'Unsupported platform!'.i18n + ' $_arch',
+            style: context.texts.titleMedium,
+          ),
+        if (!_buttonEnabled)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: LinearProgressIndicator(value: _progress),
+          ),
+        const SizedBox(height: 18),
+        Material(
+          color: c.surfaceContainerLow,
+          shape: rounded(context.look.groupRadius),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: MarkdownBody(data: _latestRelease?.changelog ?? ''),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -275,13 +252,15 @@ class ReFreezerLatest {
   static Future<ReFreezerLatest> fetch() async {
     http.Response res = await http.get(
       Uri.parse(
-          'https://api.github.com/repos/DJDoubleD/refreezer/releases/latest'),
+        'https://api.github.com/repos/DJDoubleD/refreezer/releases/latest',
+      ),
       headers: {'Accept': 'application/vnd.github.v3+json'},
     );
 
     if (res.statusCode != 200) {
       throw Exception(
-          'Failed to load latest version from Github API: $res.statusCode $res.statusMessage');
+        'Failed to load latest version from Github API: $res.statusCode $res.statusMessage',
+      );
     }
 
     Map<String, dynamic> data = jsonDecode(res.body);
@@ -330,12 +309,15 @@ class ReFreezerLatest {
 
       //Get architecture
       String arch = await DownloadManager.platform.invokeMethod('arch');
-      Logger.root
-          .info('Checking for updates to version $currentVersion on $arch');
+      Logger.root.info(
+        'Checking for updates to version $currentVersion on $arch',
+      );
 
-      if (!latestVersion.downloads.any((download) => download.architectures.any(
-          (architecture) =>
-              architecture.toLowerCase() == arch.toLowerCase()))) {
+      if (!latestVersion.downloads.any(
+        (download) => download.architectures.any(
+          (architecture) => architecture.toLowerCase() == arch.toLowerCase(),
+        ),
+      )) {
         Logger.root.warning('No assets found for architecture $arch');
         return;
       }
@@ -347,27 +329,33 @@ class ReFreezerLatest {
           AndroidInitializationSettings('drawable/ic_logo');
       const InitializationSettings initializationSettings =
           InitializationSettings(
-              android: androidInitializationSettings, iOS: null);
+            android: androidInitializationSettings,
+            iOS: null,
+          );
       await flutterLocalNotificationsPlugin.initialize(
-          settings: initializationSettings);
+        settings: initializationSettings,
+      );
 
       AndroidNotificationDetails androidNotificationDetails =
           AndroidNotificationDetails(
-        'refreezerupdates',
-        'ReFreezer Updates'.i18n,
-        channelDescription: 'ReFreezer Updates'.i18n,
-        importance: Importance.high,
-        priority: Priority.high,
+            'refreezerupdates',
+            'ReFreezer Updates'.i18n,
+            channelDescription: 'ReFreezer Updates'.i18n,
+            importance: Importance.high,
+            priority: Priority.high,
+          );
+
+      NotificationDetails notificationDetails = NotificationDetails(
+        android: androidNotificationDetails,
+        iOS: null,
       );
 
-      NotificationDetails notificationDetails =
-          NotificationDetails(android: androidNotificationDetails, iOS: null);
-
       await flutterLocalNotificationsPlugin.show(
-          id: 0,
-          title: 'New update available!'.i18n,
-          body: 'Update to latest version in the settings.'.i18n,
-          notificationDetails: notificationDetails);
+        id: 0,
+        title: 'New update available!'.i18n,
+        body: 'Update to latest version in the settings.'.i18n,
+        notificationDetails: notificationDetails,
+      );
     } catch (e) {
       Logger.root.severe('Error checking for updates', e);
     }
@@ -380,5 +368,5 @@ class ReFreezerDownload {
   final List<String> architectures;
 
   ReFreezerDownload({required this.abi, required this.directUrl})
-      : architectures = ReFreezerLatest.abiMap[abi] ?? [abi];
+    : architectures = ReFreezerLatest.abiMap[abi] ?? [abi];
 }

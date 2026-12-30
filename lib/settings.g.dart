@@ -75,7 +75,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..primaryColor = Settings._colorFromJson(
         (json['primaryColor'] as num?)?.toInt(),
       )
-      ..useArtColor = json['useArtColor'] as bool? ?? false
+      ..coverColors = json['coverColors'] as bool? ?? true
       ..appIcon = json['appIcon'] as String? ?? 'DefaultIcon'
       ..deezerLanguage = json['deezerLanguage'] as String? ?? 'en'
       ..deezerCountry = json['deezerCountry'] as String? ?? 'US'
@@ -124,7 +124,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'lyricsVisualizer': instance.lyricsVisualizer,
   'displayMode': instance.displayMode,
   'primaryColor': Settings._colorToJson(instance.primaryColor),
-  'useArtColor': instance.useArtColor,
+  'coverColors': instance.coverColors,
   'appIcon': instance.appIcon,
   'deezerLanguage': instance.deezerLanguage,
   'deezerCountry': instance.deezerCountry,

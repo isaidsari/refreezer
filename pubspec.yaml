@@ -76,11 +76,6 @@ dependencies:
   logging: ^1.3.0
   rxdart: ^0.28.0
 
-  # Leaving with the old player screen
-  async: ^2.13.1
-  flutter_screenutil: ^5.9.3
-  marquee: ^2.3.0
-  visibility_detector: ^0.4.0+2
 
 dev_dependencies:
   flutter_test:
@@ -109,11 +104,9 @@ flutter:
   assets:
     - lib/.env
     - assets/cover.jpg
-    - assets/cover_thumb.jpg
     - assets/icon_legacy.png
     - assets/icon.png
     - assets/favorites_thumb.jpg
-    - assets/browse_icon.png
     - assets/icons/DefaultIcon.png
     - assets/icons/CatIcon.png
     - assets/icons/DeezerBlueIcon.png

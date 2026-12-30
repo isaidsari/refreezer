@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -12,9 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'api/download.dart';
-import 'main.dart';
 import 'service/audio_service.dart';
-import 'ui/cached_image.dart';
 import 'utils/app_icon_changer.dart';
 import 'utils/native.dart';
 
@@ -124,9 +121,10 @@ class Settings {
   static int _colorToJson(Color c) => c.toARGB32();
   static Color _colorFromJson(int? v) => v == null ? Colors.blue : Color(v);
 
-  @JsonKey(defaultValue: false)
-  bool useArtColor = false;
-  StreamSubscription? _useArtColorSub;
+  //Colors from the covers, the primary color is used where there is none.
+  //Replaces the old useArtColor switch, which was off by default
+  @JsonKey(defaultValue: true)
+  late bool coverColors;
 
   @JsonKey(defaultValue: 'DefaultIcon')
   String? appIcon;
@@ -157,19 +155,16 @@ class Settings {
 
   Settings({this.downloadPath, this.arl});
 
-  ThemeData get themeData {
-    //System theme
-    if (useSystemTheme) {
-      if (PlatformDispatcher.instance.platformBrightness == Brightness.light) {
-        return _themeData[Themes.Light]!;
-      } else {
-        if (theme == Themes.Light) return _themeData[Themes.Dark]!;
-        return _themeData[theme]!;
-      }
+  //Theme in use, after following the system
+  Themes get activeTheme {
+    if (!useSystemTheme) return theme;
+    if (PlatformDispatcher.instance.platformBrightness == Brightness.light) {
+      return Themes.Light;
     }
-    //Theme
-    return _themeData[theme] ?? ThemeData();
+    return theme == Themes.Light ? Themes.Dark : theme;
   }
+
+  bool get isDark => activeTheme != Themes.Light;
 
   //Get all available fonts
   List<String> get fonts {
@@ -197,29 +192,6 @@ class Settings {
       Logger.root.severe('Error updating app icon: $e');
     }
   }
-
-  void updateUseArtColor(bool v) {
-    useArtColor = v;
-    if (v) {
-      //On media item change set color
-      _useArtColorSub =
-          GetIt.I<AudioPlayerHandler>().mediaItem.listen((event) async {
-        if (event == null || event.artUri == null) return;
-        primaryColor =
-            await imagesDatabase.getPrimaryColor(event.artUri.toString());
-        updateTheme();
-      });
-    } else {
-      //Cancel stream subscription
-      _useArtColorSub?.cancel();
-      _useArtColorSub = null;
-    }
-  }
-
-  SliderThemeData get _sliderTheme => SliderThemeData(
-      thumbColor: primaryColor,
-      activeTrackColor: primaryColor,
-      inactiveTrackColor: primaryColor.withOpacity(0.2));
 
   //Load settings/init
   Future<Settings> loadSettings() async {
@@ -263,288 +235,6 @@ class Settings {
         return 8;
     }
   }
-
-  //Check if is dark, can't use theme directly, because of system themes, and Theme.of(context).brightness broke
-  bool get isDark {
-    if (useSystemTheme) {
-      if (PlatformDispatcher.instance.platformBrightness == Brightness.light) {
-        return false;
-      }
-      return true;
-    }
-    if (theme == Themes.Light) return false;
-    return true;
-  }
-
-  static const deezerBg = Color(0xFF1F1A16);
-  static const deezerBottom = Color(0xFF1b1714);
-  TextTheme? get textTheme => (font == 'Deezer')
-      ? null
-      : GoogleFonts.getTextTheme(font,
-          isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme);
-  String? get _fontFamily => (font == 'Deezer') ? 'MabryPro' : null;
-
-  //Overrides for the non-deprecated buttons to look like the old ones
-  OutlinedButtonThemeData get outlinedButtonTheme => OutlinedButtonThemeData(
-          style: ButtonStyle(
-        foregroundColor:
-            WidgetStateProperty.all(isDark ? Colors.white : Colors.black),
-        side: WidgetStateProperty.all(BorderSide(color: Colors.grey.shade800)),
-      ));
-  TextButtonThemeData get textButtonTheme => TextButtonThemeData(
-          style: ButtonStyle(
-        foregroundColor:
-            WidgetStateProperty.all(isDark ? Colors.white : Colors.black),
-      ));
-
-  Map<Themes, ThemeData> get _themeData => {
-        Themes.Light: ThemeData(
-            useMaterial3: false,
-            brightness: Brightness.light,
-            textTheme: textTheme,
-            fontFamily: _fontFamily,
-            primaryColor: primaryColor,
-            sliderTheme: _sliderTheme,
-            outlinedButtonTheme: outlinedButtonTheme,
-            textButtonTheme: textButtonTheme,
-            colorScheme: ColorScheme.fromSwatch().copyWith(
-                secondary: primaryColor, brightness: Brightness.light),
-            checkboxTheme: CheckboxThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            radioTheme: RadioThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            switchTheme: SwitchThemeData(
-              thumbColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-              trackColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            bottomAppBarTheme:
-                const BottomAppBarThemeData(color: Color(0xfff5f5f5))),
-        Themes.Dark: ThemeData(
-            useMaterial3: false,
-            brightness: Brightness.dark,
-            textTheme: textTheme,
-            fontFamily: _fontFamily,
-            primaryColor: primaryColor,
-            sliderTheme: _sliderTheme,
-            outlinedButtonTheme: outlinedButtonTheme,
-            textButtonTheme: textButtonTheme,
-            colorScheme: ColorScheme.fromSwatch()
-                .copyWith(secondary: primaryColor, brightness: Brightness.dark),
-            checkboxTheme: CheckboxThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            radioTheme: RadioThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            switchTheme: SwitchThemeData(
-              thumbColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-              trackColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            bottomAppBarTheme:
-                const BottomAppBarThemeData(color: Color(0xff424242))),
-        Themes.Deezer: ThemeData(
-            useMaterial3: false,
-            brightness: Brightness.dark,
-            textTheme: textTheme,
-            fontFamily: _fontFamily,
-            primaryColor: primaryColor,
-            sliderTheme: _sliderTheme,
-            scaffoldBackgroundColor: deezerBg,
-            bottomSheetTheme:
-                const BottomSheetThemeData(backgroundColor: deezerBottom),
-            cardColor: deezerBg,
-            outlinedButtonTheme: outlinedButtonTheme,
-            textButtonTheme: textButtonTheme,
-            colorScheme: ColorScheme.fromSwatch().copyWith(
-                secondary: primaryColor,
-                surface: deezerBg,
-                brightness: Brightness.dark),
-            checkboxTheme: CheckboxThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            radioTheme: RadioThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            switchTheme: SwitchThemeData(
-              thumbColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-              trackColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            bottomAppBarTheme: const BottomAppBarThemeData(color: deezerBottom), dialogTheme: DialogThemeData(backgroundColor: deezerBottom)),
-        Themes.Black: ThemeData(
-            useMaterial3: false,
-            brightness: Brightness.dark,
-            textTheme: textTheme,
-            fontFamily: _fontFamily,
-            primaryColor: primaryColor,
-            scaffoldBackgroundColor: Colors.black,
-            sliderTheme: _sliderTheme,
-            bottomSheetTheme: const BottomSheetThemeData(
-              backgroundColor: Colors.black,
-            ),
-            outlinedButtonTheme: outlinedButtonTheme,
-            textButtonTheme: textButtonTheme,
-            colorScheme: ColorScheme.fromSwatch().copyWith(
-                secondary: primaryColor,
-                surface: Colors.black,
-                brightness: Brightness.dark),
-            checkboxTheme: CheckboxThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            radioTheme: RadioThemeData(
-              fillColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            switchTheme: SwitchThemeData(
-              thumbColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-              trackColor: WidgetStateProperty.resolveWith<Color?>(
-                  (Set<WidgetState> states) {
-                if (states.contains(WidgetState.disabled)) {
-                  return null;
-                }
-                if (states.contains(WidgetState.selected)) {
-                  return primaryColor;
-                }
-                return null;
-              }),
-            ),
-            bottomAppBarTheme: const BottomAppBarThemeData(color: Colors.black), dialogTheme: DialogThemeData(backgroundColor: Colors.black))
-      };
 
   Future<String> getPath() async =>
       p.join((await getApplicationDocumentsDirectory()).path, 'settings.json');

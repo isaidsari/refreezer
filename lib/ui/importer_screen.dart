@@ -14,6 +14,65 @@ import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/menu.dart';
+import 'theme/look.dart';
+import 'widgets/cover.dart';
+import 'widgets/group.dart';
+import 'widgets/page.dart';
+import 'widgets/states.dart';
+
+/// Field for the link of a playlist, with the button that loads it
+class _UrlField extends StatelessWidget {
+  final ValueChanged<String> onChanged;
+  final VoidCallback onLoad;
+  final bool loading;
+  const _UrlField({
+    required this.onChanged,
+    required this.onLoad,
+    required this.loading,
+  });
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    onChanged: onChanged,
+    onSubmitted: (_) => onLoad(),
+    keyboardType: TextInputType.url,
+    textInputAction: TextInputAction.go,
+    decoration: InputDecoration(
+      hintText: 'URL'.i18n,
+      prefixIcon: const Icon(Icons.link_rounded),
+      suffixIcon: loading
+          ? const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 3),
+              ),
+            )
+          : IconButton(
+              icon: Icon(
+                Icons.arrow_forward_rounded,
+                semanticLabel: 'Search'.i18n,
+              ),
+              onPressed: onLoad,
+            ),
+    ),
+  );
+}
+
+Widget _playlistTile(
+  String title,
+  String subtitle,
+  String? image, {
+  VoidCallback? onTap,
+}) => ListTile(
+  minTileHeight: 72,
+  title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+  subtitle: subtitle.isEmpty
+      ? null
+      : Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+  leading: Cover(image, size: 52),
+  onTap: onTap,
+);
 
 class SpotifyImporterV1 extends StatefulWidget {
   const SpotifyImporterV1({super.key});
@@ -23,7 +82,7 @@ class SpotifyImporterV1 extends StatefulWidget {
 }
 
 class _SpotifyImporterV1State extends State<SpotifyImporterV1> {
-  late String _url;
+  String _url = '';
   bool _error = false;
   bool _loading = false;
   SpotifyPlaylist? _data;
@@ -67,99 +126,68 @@ class _SpotifyImporterV1State extends State<SpotifyImporterV1> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final margin = EdgeInsets.symmetric(horizontal: context.look.margin);
+    return GroupPage(
       appBar: FreezerAppBar('Importer'.i18n),
-      body: ListView(
-        children: <Widget>[
-          ListTile(
-            title: Text(
-                'Currently supporting only Spotify, with 100 tracks limit'
-                    .i18n),
-            subtitle: Text('Due to API limitations'.i18n),
-            leading: const Icon(
-              Icons.warning,
-              color: Colors.deepOrangeAccent,
+      children: <Widget>[
+        Group(
+          children: [
+            ListTile(
+              title: Text(
+                'Currently supporting only Spotify, with 100 tracks limit'.i18n,
+              ),
+              subtitle: Text('Due to API limitations'.i18n),
+              leading: const LeadingIcon(Icons.info_rounded),
             ),
+          ],
+        ),
+        SectionTitle('Enter your playlist link below'.i18n, top: 0),
+        Padding(
+          padding: margin,
+          child: _UrlField(
+            onChanged: (s) => _url = s,
+            onLoad: _load,
+            loading: _data == null && _loading,
           ),
-          const FreezerDivider(),
-          Container(
-            height: 16.0,
+        ),
+        const SizedBox(height: 16),
+        if (_error)
+          ListTile(
+            title: Text('Error loading URL!'.i18n),
+            leading: Icon(Icons.error_rounded, color: context.colors.error),
           ),
-          Text(
-            'Enter your playlist link below'.i18n,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 20.0),
+        //Playlist
+        if (_data != null) ...[
+          Group(
+            children: [
+              _playlistTile(
+                _data!.name!,
+                (_data!.description ?? '') == ''
+                    ? tracksCount(_data!.tracks?.length ?? 0)
+                    : _data!.description!,
+                _data!.image,
+              ),
+              const ImporterSettings(),
+            ],
           ),
           Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    onChanged: (String s) => _url = s,
-                    onSubmitted: (String s) {
-                      _url = s;
-                      _load();
-                    },
-                    decoration: const InputDecoration(hintText: 'URL'),
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(
-                    Icons.search,
-                    semanticLabel: 'Search'.i18n,
-                  ),
-                  onPressed: () => _load(),
-                )
-              ],
+            padding: margin,
+            child: FilledButton(
+              child: Text('Start import'.i18n),
+              onPressed: () async {
+                await _start();
+                if (context.mounted) {
+                  Navigator.of(context).pushReplacement(
+                    MaterialPageRoute(
+                      builder: (context) => const ImporterStatusScreen(),
+                    ),
+                  );
+                }
+              },
             ),
           ),
-          Container(
-            height: 8.0,
-          ),
-
-          if (_data == null && _loading)
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[CircularProgressIndicator()],
-            ),
-          if (_error)
-            ListTile(
-              title: Text('Error loading URL!'.i18n),
-              leading: const Icon(
-                Icons.error,
-                color: Colors.red,
-              ),
-            ),
-          //Playlist
-          if (_data != null) ...[
-            const FreezerDivider(),
-            ListTile(
-                title: Text(_data!.name!),
-                subtitle: Text((_data!.description ?? '') == ''
-                    ? '${_data!.tracks?.length} tracks'
-                    : _data!.description!),
-                leading: Image.network(_data!.image ??
-                    'http://cdn-images.deezer.com/images/cover//256x256-000000-80-0-0.jpg')),
-            const ImporterSettings(),
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(vertical: 4.0, horizontal: 16.0),
-              child: ElevatedButton(
-                child: Text('Start import'.i18n),
-                onPressed: () async {
-                  await _start();
-                  if (context.mounted) {
-                    Navigator.of(context).pushReplacement(MaterialPageRoute(
-                        builder: (context) => const ImporterStatusScreen()));
-                  }
-                },
-              ),
-            ),
-          ]
         ],
-      ),
+      ],
     );
   }
 }
@@ -174,17 +202,11 @@ class ImporterSettings extends StatefulWidget {
 class _ImporterSettingsState extends State<ImporterSettings> {
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          title: Text('Download imported tracks'.i18n),
-          leading: Switch(
-            value: importer.download,
-            onChanged: (v) => setState(() => importer.download = v),
-          ),
-        ),
-      ],
+    return SwitchRow(
+      'Download imported tracks'.i18n,
+      icon: Icons.download_rounded,
+      value: importer.download,
+      onChanged: (v) => setState(() => importer.download = v),
     );
   }
 }
@@ -228,103 +250,91 @@ class _ImporterStatusScreenState extends State<ImporterStatusScreen> {
     super.dispose();
   }
 
+  Widget _count(BuildContext context, IconData icon, String text) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 6,
+    children: [
+      Icon(icon, size: 22, color: context.colors.onSurfaceVariant),
+      Text(text, style: context.texts.titleLarge),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
+    final total = importer.tracks.length;
+    final finished = importer.ok + importer.error;
     return Scaffold(
-      appBar: FreezerAppBar('Importing...'.i18n),
-      body: ListView(
-        children: [
-          // Spinner
-          if (!_done)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[CircularProgressIndicator()],
-              ),
-            ),
+      appBar: FreezerAppBar(_done ? 'Importer'.i18n : 'Importing...'.i18n),
+      body: SideSafe(
+        child: ListView.builder(
+          padding: EdgeInsets.only(bottom: BottomGap.of(context)),
+          itemCount: total + 1,
+          itemBuilder: (context, i) {
+            if (i > 0) {
+              final t = importer.tracks[i - 1];
+              return ListTile(
+                minTileHeight: 60,
+                title: Text(
+                  t.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  t.artists.join(', '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: t.state.icon,
+              );
+            }
 
-          // Progress indicator
-          Row(
-            mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: <Widget>[
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(
-                    Icons.import_export,
-                    size: 24.0,
+            // Progress
+            return Group(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    spacing: 16,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _count(
+                            context,
+                            Icons.swap_vert_rounded,
+                            '$finished/$total',
+                          ),
+                          _count(
+                            context,
+                            Icons.check_circle_rounded,
+                            '${importer.ok}',
+                          ),
+                          _count(
+                            context,
+                            Icons.error_rounded,
+                            '${importer.error}',
+                          ),
+                        ],
+                      ),
+                      if (!_done)
+                        LinearProgressIndicator(
+                          value: finished == 0 ? null : finished / total,
+                        )
+                      else
+                        FilledButton.tonal(
+                          child: Text('Playlist menu'.i18n),
+                          onPressed: () => MenuSheet().defaultPlaylistMenu(
+                            importer.playlist!,
+                            context: context,
+                          ),
+                        ),
+                    ],
                   ),
-                  Container(
-                    width: 4.0,
-                  ),
-                  Text(
-                    '${importer.ok + importer.error}/${importer.tracks.length}',
-                    style: const TextStyle(fontSize: 24.0),
-                  )
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(
-                    Icons.done,
-                    size: 24.0,
-                  ),
-                  Container(
-                    width: 4.0,
-                  ),
-                  Text(
-                    '${importer.ok}',
-                    style: const TextStyle(fontSize: 24.0),
-                  )
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(
-                    Icons.error,
-                    size: 24.0,
-                  ),
-                  Container(
-                    width: 4.0,
-                  ),
-                  Text(
-                    '${importer.error}',
-                    style: const TextStyle(fontSize: 24.0),
-                  ),
-                ],
-              ),
-
-              //When Done
-              if (_done)
-                TextButton(
-                  child: Text('Playlist menu'.i18n),
-                  onPressed: () {
-                    MenuSheet m = MenuSheet();
-                    m.defaultPlaylistMenu(importer.playlist!, context: context);
-                  },
-                )
-            ],
-          ),
-          Container(height: 8.0),
-          const FreezerDivider(),
-
-          //Tracks
-          ...List.generate(importer.tracks.length, (i) {
-            ImporterTrack t = importer.tracks[i];
-            return ListTile(
-              leading: t.state.icon,
-              title: Text(t.title),
-              subtitle: Text(
-                t.artists.join(', '),
-                maxLines: 1,
-              ),
+                ),
+              ],
             );
-          })
-        ],
+          },
+        ),
       ),
     );
   }
@@ -341,6 +351,8 @@ class _SpotifyImporterV2State extends State<SpotifyImporterV2> {
   bool _authorizing = false;
   String? _clientId;
   String? _clientSecret;
+  final TextEditingController _idController = TextEditingController();
+  final TextEditingController _secretController = TextEditingController();
   late SpotifyAPIWrapper spotify;
 
   //Spotify authorization flow
@@ -355,8 +367,9 @@ class _SpotifyImporterV2State extends State<SpotifyImporterV2> {
     setState(() => _authorizing = false);
     //Redirect
     if (mounted) {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
-          builder: (context) => SpotifyImporterV2Main(spotify)));
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (context) => SpotifyImporterV2Main(spotify)),
+      );
     }
   }
 
@@ -364,14 +377,19 @@ class _SpotifyImporterV2State extends State<SpotifyImporterV2> {
   void initState() {
     _clientId = settings.spotifyClientId;
     _clientSecret = settings.spotifyClientSecret;
+    _idController.text = _clientId ?? '';
+    _secretController.text = _clientSecret ?? '';
 
     //Try saved
     spotify = SpotifyAPIWrapper();
     spotify.trySaved().then((r) {
       if (r) {
         if (mounted) {
-          Navigator.of(context).pushReplacement(MaterialPageRoute(
-              builder: (context) => SpotifyImporterV2Main(spotify)));
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => SpotifyImporterV2Main(spotify),
+            ),
+          );
         }
       }
     });
@@ -383,118 +401,106 @@ class _SpotifyImporterV2State extends State<SpotifyImporterV2> {
   void dispose() {
     //Stop server
     spotify.cancelAuthorize();
+    _idController.dispose();
+    _secretController.dispose();
 
     super.dispose();
   }
 
+  Widget _step(BuildContext context, String text, Widget button) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        Text(text, style: context.texts.bodyLarge),
+        button,
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final margin = context.look.margin;
+    return GroupPage(
       appBar: FreezerAppBar('Spotify Importer v2'.i18n),
-      body: ListView(
-        children: [
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(vertical: 12.0, horizontal: 8.0),
-            child: Text(
-              'This importer requires Spotify Client ID and Client Secret. To obtain them:'
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(margin, 4, margin, 16),
+          child: Text(
+            'This importer requires Spotify Client ID and Client Secret. To obtain them:'
+                .i18n,
+            style: context.texts.bodyLarge,
+          ),
+        ),
+        Group(
+          children: [
+            _step(
+              context,
+              '1. Go to: developer.spotify.com/dashboard and create an app.'
                   .i18n,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 18.0,
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: Text('Open in Browser'.i18n),
+                onPressed: () =>
+                    launchUrlString('https://developer.spotify.com/dashboard'),
               ),
             ),
-          ),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
-              child: Text(
-                '1. Go to: developer.spotify.com/dashboard and create an app.'
-                    .i18n,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 16.0,
-                ),
-              )),
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(vertical: 4.0, horizontal: 16.0),
-            child: ElevatedButton(
-              child: Text('Open in Browser'.i18n),
-              onPressed: () {
-                launchUrlString('https://developer.spotify.com/dashboard');
-              },
-            ),
-          ),
-          Container(height: 16.0),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
-              child: Text(
-                '2. In the app you just created go to settings, and set the Redirect URL to: '
-                        .i18n +
-                    'http://localhost:42069',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 16.0,
-                ),
-              )),
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(vertical: 4.0, horizontal: 16.0),
-            child: ElevatedButton(
-              child: Text('Copy the Redirect URL'.i18n),
-              onPressed: () async {
-                await Clipboard.setData(
-                    const ClipboardData(text: 'http://localhost:42069'));
-                Fluttertoast.showToast(
+          ],
+        ),
+        Group(
+          children: [
+            _step(
+              context,
+              '2. In the app you just created go to settings, and set the Redirect URL to: '
+                      .i18n +
+                  'http://localhost:42069',
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.copy_rounded),
+                label: Text('Copy the Redirect URL'.i18n),
+                onPressed: () async {
+                  await Clipboard.setData(
+                    const ClipboardData(text: 'http://localhost:42069'),
+                  );
+                  Fluttertoast.showToast(
                     msg: 'Copied'.i18n,
                     gravity: ToastGravity.BOTTOM,
-                    toastLength: Toast.LENGTH_SHORT);
-              },
-            ),
-          ),
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-            child: Row(
-              mainAxisSize: MainAxisSize.max,
-              children: [
-                Flexible(
-                  child: TextField(
-                    controller: TextEditingController(text: _clientId),
-                    decoration: InputDecoration(labelText: 'Client ID'.i18n),
-                    onChanged: (v) => setState(() => _clientId = v),
-                  ),
-                ),
-                Container(width: 16.0),
-                Flexible(
-                  child: TextField(
-                    controller: TextEditingController(text: _clientSecret),
-                    obscureText: true,
-                    decoration:
-                        InputDecoration(labelText: 'Client Secret'.i18n),
-                    onChanged: (v) => setState(() => _clientSecret = v),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(vertical: 4.0, horizontal: 16.0),
-            child: ElevatedButton(
-                onPressed: (!_authorizing) ? () => _authorize() : null,
-                child: Text('Authorize'.i18n)),
-          ),
-          if (_authorizing)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [CircularProgressIndicator()],
+                    toastLength: Toast.LENGTH_SHORT,
+                  );
+                },
               ),
-            )
-        ],
-      ),
+            ),
+          ],
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: margin),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              TextField(
+                controller: _idController,
+                decoration: InputDecoration(labelText: 'Client ID'.i18n),
+                onChanged: (v) => _clientId = v,
+              ),
+              TextField(
+                controller: _secretController,
+                obscureText: true,
+                decoration: InputDecoration(labelText: 'Client Secret'.i18n),
+                onChanged: (v) => _clientSecret = v,
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54),
+                ),
+                onPressed: (!_authorizing) ? () => _authorize() : null,
+                child: Text('Authorize'.i18n),
+              ),
+              if (_authorizing) const LinearProgressIndicator(),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -523,8 +529,9 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
   //Load playlists
   Future _loadPlaylists() async {
     try {
-      _playlists =
-          List.from(await widget.spotify.spotify.me.playlists.saved().all());
+      _playlists = List.from(
+        await widget.spotify.spotify.me.playlists.saved().all(),
+      );
     } catch (e, st) {
       Logger.root.severe('Error loading Spotify playlists', e, st);
     }
@@ -541,17 +548,19 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
         throw Exception();
       }
       //Get playlist
-      spotify.Playlist playlist =
-          await widget.spotify.spotify.playlists.get(uri.split(':')[2]);
+      spotify.Playlist playlist = await widget.spotify.spotify.playlists.get(
+        uri.split(':')[2],
+      );
       setState(() {
         _urlLoading = false;
         _urlPlaylist = playlist;
       });
     } catch (e) {
       Fluttertoast.showToast(
-          msg: 'Invalid/Unsupported URL'.i18n,
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT);
+        msg: 'Invalid/Unsupported URL'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
       setState(() => _urlLoading = false);
       return;
     }
@@ -560,16 +569,16 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
   Future _startImport(String title, String description, String id) async {
     //Show loading dialog
     showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => PopScope(
-            canPop: false,
-            child: AlertDialog(
-                title: Text('Please wait...'.i18n),
-                content: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [CircularProgressIndicator()],
-                ))));
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text('Please wait...'.i18n),
+          content: const Loading(compact: true),
+        ),
+      ),
+    );
 
     try {
       //Fetch entire playlist
@@ -580,138 +589,98 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
           .where((t) => t.name != null);
       //Map to importer track
       List<ImporterTrack> tracks = all
-          .map((t) => ImporterTrack(
-              t.name!, (t.artists ?? []).map((a) => a.name ?? '').toList(),
-              isrc: t.externalIds?.isrc))
+          .map(
+            (t) => ImporterTrack(
+              t.name!,
+              (t.artists ?? []).map((a) => a.name ?? '').toList(),
+              isrc: t.externalIds?.isrc,
+            ),
+          )
           .toList();
       await importer.start(title, description, tracks);
       //Route
       if (mounted) {
-        Navigator.of(context).pop();
-        Navigator.of(context).pushReplacement(MaterialPageRoute(
-            builder: (context) => const ImporterStatusScreen()));
+        Navigator.of(context, rootNavigator: true).pop();
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (context) => const ImporterStatusScreen()),
+        );
       }
     } catch (e) {
       Fluttertoast.showToast(
-          msg: e.toString(),
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT);
-      if (mounted) Navigator.of(context).pop();
+        msg: e.toString(),
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
       return;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar('Spotify Importer v2'.i18n),
-        body: ListView(
+    final playlist = _urlPlaylist;
+    return GroupPage(
+      appBar: FreezerAppBar('Spotify Importer v2'.i18n),
+      children: [
+        Group(
           children: [
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
-              child: Text(
-                  'Logged in as: '.i18n + widget.spotify.me.displayName!,
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 18.0, fontWeight: FontWeight.bold)),
-            ),
-            const FreezerDivider(),
-            Container(height: 4.0),
-            Text(
-              'Options'.i18n,
-              textAlign: TextAlign.center,
-              style:
-                  const TextStyle(fontSize: 18.0, fontWeight: FontWeight.bold),
+            ListTile(
+              leading: const LeadingIcon(Icons.person_rounded),
+              title: Text(
+                'Logged in as: '.i18n + (widget.spotify.me.displayName ?? ''),
+              ),
             ),
             const ImporterSettings(),
-            const FreezerDivider(),
-            Container(height: 4.0),
-            Text(
-              'Import playlists by URL'.i18n,
-              textAlign: TextAlign.center,
-              style:
-                  const TextStyle(fontSize: 18.0, fontWeight: FontWeight.bold),
-            ),
-            Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                          decoration: InputDecoration(hintText: 'URL'.i18n),
-                          onChanged: (v) => setState(() => _url = v)),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.search),
-                      onPressed: () => _loadUrl(),
-                    )
-                  ],
-                )),
-            if (_urlLoading)
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4.0),
-                    child: CircularProgressIndicator(),
-                  )
-                ],
-              ),
-            if (_urlPlaylist != null)
-              ListTile(
-                  title: Text(_urlPlaylist!.name!),
-                  subtitle: Text(_urlPlaylist!.description ?? ''),
-                  leading: Image.network(_urlPlaylist!.images?.first.url ??
-                      'http://cdn-images.deezer.com/images/cover//256x256-000000-80-0-0.jpg')),
-            if (_urlPlaylist != null)
-              Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                  child: ElevatedButton(
-                      child: Text('Import'.i18n),
-                      onPressed: () {
-                        _startImport(_urlPlaylist!.name!,
-                            _urlPlaylist!.description!, _urlPlaylist!.id!);
-                      })),
-
-            // Playlists
-            const FreezerDivider(),
-            Container(height: 4.0),
-            Text('Playlists'.i18n,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 18.0, fontWeight: FontWeight.bold)),
-            Container(height: 4.0),
-            if (_playlistsLoading)
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.symmetric(vertical: 4.0),
-                    child: CircularProgressIndicator(),
-                  )
-                ],
-              ),
-            if (!_playlistsLoading)
-              ...List.generate(_playlists.length, (i) {
-                spotify.PlaylistSimple p = _playlists[i];
-                String imageUrl =
-                    'http://cdn-images.deezer.com/images/cover//256x256-000000-80-0-0.jpg';
-                if (p.images?.isNotEmpty ?? false) {
-                  imageUrl = p.images!.first.url ?? imageUrl;
-                }
-                return ListTile(
-                  title: Text(p.name!, maxLines: 1),
-                  subtitle: Text(p.owner!.displayName!, maxLines: 1),
-                  leading: Image.network(imageUrl),
-                  onTap: () {
-                    _startImport(p.name!, '', p.id!);
-                  },
-                );
-              })
           ],
-        ));
+        ),
+        SectionTitle('Import playlists by URL'.i18n, top: 0),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: context.look.margin),
+          child: _UrlField(
+            onChanged: (v) => _url = v,
+            onLoad: _loadUrl,
+            loading: _urlLoading,
+          ),
+        ),
+        if (playlist != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Group(
+              children: [
+                _playlistTile(
+                  playlist.name ?? '',
+                  playlist.description ?? '',
+                  playlist.images?.firstOrNull?.url,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    child: Text('Import'.i18n),
+                    onPressed: () => _startImport(
+                      playlist.name!,
+                      playlist.description ?? '',
+                      playlist.id!,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        // Playlists
+        SectionTitle('Playlists'.i18n),
+        if (_playlistsLoading) const Loading(),
+        for (final p in _playlists)
+          _playlistTile(
+            p.name ?? '',
+            p.owner?.displayName ?? '',
+            p.images?.firstOrNull?.url,
+            onTap: () => _startImport(p.name!, '', p.id!),
+          ),
+      ],
+    );
   }
 }

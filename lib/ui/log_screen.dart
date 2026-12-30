@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../translations.i18n.dart';
 import 'elements.dart';
+import 'theme/look.dart';
+import 'widgets/page.dart';
 
 class ApplicationLogViewer extends StatefulWidget {
   const ApplicationLogViewer({super.key});
@@ -19,7 +21,10 @@ class _ApplicationLogViewerState extends State<ApplicationLogViewer> {
 
   //Load log from file
   Future _load() async {
-    String path = p.join((await getExternalStorageDirectory())!.path, 'refreezer.log');
+    String path = p.join(
+      (await getExternalStorageDirectory())!.path,
+      'refreezer.log',
+    );
     File file = File(path);
     if (await file.exists()) {
       String d = await file.readAsString();
@@ -45,18 +50,20 @@ class _ApplicationLogViewerState extends State<ApplicationLogViewer> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-        appBar: FreezerAppBar('Application Log'.i18n),
-        body: ListView.builder(
+      appBar: FreezerAppBar('Application Log'.i18n),
+      body: SideSafe(
+        child: ListView.builder(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, BottomGap.of(context)),
           itemCount: data.length,
-          itemBuilder: (context, i) {
-            return Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Text(
-                data[i],
-                style: TextStyle(fontSize: 14.0, color: color(data[i])),
-              ),
-            );
-          },
-        ));
+          itemBuilder: (context, i) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              data[i],
+              style: context.texts.bodySmall!.copyWith(color: color(data[i])),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

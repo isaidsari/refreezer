@@ -8,12 +8,15 @@ class ImageViewer extends StatefulWidget {
   const ImageViewer(this.url, {super.key});
 
   static Future<void> open(BuildContext context, String url) =>
-      Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
+      Navigator.of(context, rootNavigator: true).push(
+        PageRouteBuilder(
           opaque: false,
           barrierColor: Colors.black87,
           pageBuilder: (context, a, b) => ImageViewer(url),
           transitionsBuilder: (context, a, b, child) =>
-              FadeTransition(opacity: a, child: child)));
+              FadeTransition(opacity: a, child: child),
+        ),
+      );
 
   @override
   State<ImageViewer> createState() => _ImageViewerState();
@@ -48,8 +51,12 @@ class _ImageViewerState extends State<ImageViewer> {
     }
     const scale = 3.0;
     _transform.value = Matrix4.identity()
-      ..translateByDouble(-_doubleTap.dx * (scale - 1),
-          -_doubleTap.dy * (scale - 1), 0, 1)
+      ..translateByDouble(
+        -_doubleTap.dx * (scale - 1),
+        -_doubleTap.dy * (scale - 1),
+        0,
+        1,
+      )
       ..scaleByDouble(scale, scale, scale, 1);
   }
 
@@ -78,8 +85,7 @@ class _ImageViewerState extends State<ImageViewer> {
     );
     return Dismissible(
       key: const Key('image_viewer'),
-      direction:
-          _zoomed ? DismissDirection.none : DismissDirection.vertical,
+      direction: _zoomed ? DismissDirection.none : DismissDirection.vertical,
       onDismissed: (_) => Navigator.of(context).pop(),
       child: viewer,
     );

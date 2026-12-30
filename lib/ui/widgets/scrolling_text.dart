@@ -6,8 +6,12 @@ class ScrollingText extends StatefulWidget {
   final TextStyle? style;
   final TextAlign textAlign;
 
-  const ScrollingText(this.text,
-      {super.key, this.style, this.textAlign = TextAlign.start});
+  const ScrollingText(
+    this.text, {
+    super.key,
+    this.style,
+    this.textAlign = TextAlign.start,
+  });
 
   @override
   State<ScrollingText> createState() => _ScrollingTextState();
@@ -32,21 +36,26 @@ class _ScrollingTextState extends State<ScrollingText> {
     }
   }
 
-  void _restart() => WidgetsBinding.instance
-      .addPostFrameCallback((_) => _scroll(++_run));
+  void _restart() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scroll(++_run));
 
   Future<void> _scroll(int run) async {
     bool active() => mounted && run == _run && _controller.hasClients;
 
     while (active()) {
       final double extent = _controller.position.maxScrollExtent;
-      if (extent <= 0 || MediaQuery.disableAnimationsOf(context)) return;
+      if (!mounted || extent <= 0 || MediaQuery.disableAnimationsOf(context)) {
+        return;
+      }
       final duration = Duration(milliseconds: 600 + (extent * 28).round());
       for (final target in [extent, 0.0]) {
         await Future.delayed(const Duration(seconds: 2));
         if (!active()) return;
-        await _controller.animateTo(target,
-            duration: duration, curve: Curves.easeInOut);
+        await _controller.animateTo(
+          target,
+          duration: duration,
+          curve: Curves.easeInOut,
+        );
       }
     }
   }
@@ -70,11 +79,13 @@ class _ScrollingTextState extends State<ScrollingText> {
           physics: const NeverScrollableScrollPhysics(),
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: constraints.maxWidth),
-            child: Text(widget.text,
-                maxLines: 1,
-                softWrap: false,
-                textAlign: widget.textAlign,
-                style: widget.style),
+            child: Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              textAlign: widget.textAlign,
+              style: widget.style,
+            ),
           ),
         ),
       ),

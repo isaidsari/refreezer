@@ -23,9 +23,12 @@ import 'translations.i18n.dart';
 import 'ui/home_screen.dart';
 import 'ui/library.dart';
 import 'ui/login_screen.dart';
-import 'ui/player_bar.dart';
+import 'ui/navigation_bar.dart';
 import 'ui/updater.dart';
 import 'ui/search.dart';
+import 'ui/theme/app_theme.dart';
+import 'ui/theme/cover_theme.dart';
+import 'ui/widgets/states.dart';
 import 'utils/logging.dart';
 import 'utils/native.dart';
 import 'utils/navigator_keys.dart';
@@ -61,29 +64,35 @@ class ReFreezerApp extends StatefulWidget {
   _ReFreezerAppState createState() => _ReFreezerAppState();
 }
 
-class _ReFreezerAppState extends State<ReFreezerApp> {
+class _ReFreezerAppState extends State<ReFreezerApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     //Make update theme global
     updateTheme = _updateTheme;
+    WidgetsBinding.instance.addObserver(this);
+    playingCover.addListener(_updateTheme);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _updateTheme();
     super.initState();
   }
 
   @override
+  void didChangePlatformBrightness() {
+    if (settings.useSystemTheme) _updateTheme();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    playingCover.removeListener(_updateTheme);
     super.dispose();
   }
 
   void _updateTheme() {
-    setState(() {
-      settings.themeData;
-    });
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
-      systemNavigationBarIconBrightness:
-          settings.isDark ? Brightness.light : Brightness.dark,
-    ));
+    setState(() {});
+    SystemChrome.setSystemUIOverlayStyle(
+        systemBars(settings.isDark ? Brightness.dark : Brightness.light));
   }
 
   Locale? _locale() {
@@ -101,7 +110,8 @@ class _ReFreezerAppState extends State<ReFreezerApp> {
         LogicalKeySet(LogicalKeyboardKey.select):
             const ActivateIntent(), // DPAD center key, for remote controls
       },
-      theme: settings.themeData,
+      theme: buildTheme(settings, appScheme(settings, playingCover.value)),
+      themeAnimationDuration: const Duration(milliseconds: 350),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: supportedLocales,
       home: PopScope(
@@ -170,6 +180,7 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
     });
     await settings.save();
     await Cache.wipe();
+    HomePageScreen.forget();
     Restartable.restart();
     //Restart.restartApp();
   }
@@ -204,6 +215,11 @@ class _MainScreenState extends State<MainScreen>
   int _selected = 0;
   StreamSubscription? _urlLinkStream;
   int _keyPressed = 0;
+  // For bottom navigation bar
+  final FocusScopeNode _navigationBarFocusNode = FocusScopeNode();
+  // For the navigator with the pages
+  final FocusNode _screenFocusNode = FocusNode();
+  final FocusNode _keyboardFocusNode = FocusNode();
 
   @override
   void initState() {
@@ -269,6 +285,7 @@ class _MainScreenState extends State<MainScreen>
     await setupServiceLocator();
     // Wait for the player to be initialized
     await GetIt.I<AudioPlayerHandler>().waitForPlayerInitialization();
+    playingCover.follow(GetIt.I<AudioPlayerHandler>().mediaItem);
   }
 
   void _prepareQuickActions() {
@@ -316,6 +333,9 @@ class _MainScreenState extends State<MainScreen>
   void dispose() {
     _urlLinkStream?.cancel();
     _lifeCycleListener.dispose();
+    _navigationBarFocusNode.dispose();
+    _screenFocusNode.dispose();
+    _keyboardFocusNode.dispose();
     super.dispose();
   }
 
@@ -406,88 +426,47 @@ class _MainScreenState extends State<MainScreen>
 
   @override
   Widget build(BuildContext context) {
-    FocusScopeNode navigationBarFocusNode =
-        FocusScopeNode(); // for bottom navigation bar
-    FocusNode screenFocusNode = FocusNode(); // for CustomNavigator
-    screenFocusNode.requestFocus();
-
     return FutureBuilder(
       future: _initialization,
       builder: (context, snapshot) {
-        // Check _initialization status
-        if (snapshot.connectionState == ConnectionState.done) {
-          // When _initialization is done, render app
-          return KeyboardListener(
-              focusNode: FocusNode(),
-              onKeyEvent: (event) =>
-                  _handleKey(event, navigationBarFocusNode, screenFocusNode),
-              child: Scaffold(
-                bottomNavigationBar: FocusScope(
-                    node: navigationBarFocusNode,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const PlayerBar(),
-                        BottomNavigationBar(
-                          backgroundColor:
-                              Theme.of(context).bottomAppBarTheme.color,
-                          currentIndex: _selected,
-                          onTap: (int index) async {
-                            //Pop all routes until home screen
-                            while (customNavigatorKey.currentState!.canPop()) {
-                              await customNavigatorKey.currentState!.maybePop();
-                            }
-
-                            await customNavigatorKey.currentState!.maybePop();
-
-                            setState(() {
-                              _selected = index;
-                            });
-
-                            //Fix statusbar
-                            SystemChrome.setSystemUIOverlayStyle(
-                                const SystemUiOverlayStyle(
-                              statusBarColor: Colors.transparent,
-                            ));
-                          },
-                          selectedItemColor: Theme.of(context).primaryColor,
-                          items: <BottomNavigationBarItem>[
-                            BottomNavigationBarItem(
-                                icon: const Icon(Icons.home),
-                                label: 'Home'.i18n),
-                            BottomNavigationBarItem(
-                              icon: const Icon(Icons.search),
-                              label: 'Search'.i18n,
-                            ),
-                            BottomNavigationBarItem(
-                                icon: const Icon(Icons.library_music),
-                                label: 'Library'.i18n)
-                          ],
-                        )
-                      ],
-                    )),
-                body: Navigator(
-                    key: customNavigatorKey,
-                    onDidRemovePage: (_) {},
-                    pages: [
-                      MaterialPage(
-                          key: const ValueKey('root'),
-                          child: Focus(
-                              focusNode: screenFocusNode,
-                              skipTraversal: true,
-                              canRequestFocus: false,
-                              child: _screens[_selected]))
-                    ]),
-              ));
-        } else {
-          // While audio_service is initializing
-          return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(),
-            ),
-          );
+        // While audio_service is initializing
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(body: Loading());
         }
+        // When _initialization is done, render app
+        return KeyboardListener(
+            focusNode: _keyboardFocusNode,
+            onKeyEvent: (event) =>
+                _handleKey(event, _navigationBarFocusNode, _screenFocusNode),
+            child: Scaffold(
+              //The page goes on under the navigation bar
+              extendBody: true,
+              bottomNavigationBar: FocusScope(
+                  node: _navigationBarFocusNode,
+                  child: MainNavigationBar(
+                      selected: _selected, onSelected: _openTab)),
+              body: Navigator(
+                  key: customNavigatorKey,
+                onDidRemovePage: (_) {},
+                  pages: [
+                    MaterialPage(
+                        key: const ValueKey('root'),
+                        child: Focus(
+                            focusNode: _screenFocusNode,
+                            skipTraversal: true,
+                            canRequestFocus: false,
+                            child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 180),
+                                child: _screens[_selected])))
+                  ]),
+            ));
       },
     );
+  }
+
+  void _openTab(int index) {
+    //Pop all routes until home screen
+    customNavigatorKey.currentState!.popUntil((route) => route.isFirst);
+    setState(() => _selected = index);
   }
 }

@@ -22,11 +22,19 @@ class CoverPalette {
     }
     final q = await QuantizerCelebi().quantize(px, 64);
     final total = q.colorToCount.values.fold<int>(0, (a, b) => a + b);
-    final c = [for (final e in q.colorToCount.entries) (Hct.fromInt(e.key), e.value / total)];
+    final c = [
+      for (final e in q.colorToCount.entries)
+        (Hct.fromInt(e.key), e.value / total),
+    ];
 
-    double near(double hue) => c.fold(0.0, (s, e) => s + (e.$1.chroma > 8 && _diff(e.$1.hue, hue) < 25 ? e.$2 : 0));
+    double near(double hue) => c.fold(
+      0.0,
+      (s, e) => s + (e.$1.chroma > 8 && _diff(e.$1.hue, hue) < 25 ? e.$2 : 0),
+    );
     final dom = c.reduce((a, b) {
-      double score((Hct, double) e) => e.$1.chroma < 8 ? e.$2 * .5 : near(e.$1.hue) * .6 + e.$2 + e.$1.chroma / 900;
+      double score((Hct, double) e) => e.$1.chroma < 8
+          ? e.$2 * .5
+          : near(e.$1.hue) * .6 + e.$2 + e.$1.chroma / 900;
       return score(a) >= score(b) ? a : b;
     }).$1;
 
@@ -36,24 +44,35 @@ class CoverPalette {
       if (h.chroma < 24 || h.tone < 18 || h.tone > 96) continue;
       final share = near(h.hue);
       if (share < .008) continue;
-      final away = dom.chroma < 8 ? 1.0 : (.55 + .45 * math.min(1, _diff(h.hue, dom.hue) / 70));
-      final s = math.min(h.chroma, 72) / 72 * math.pow(share, .22) * away + p * .1;
+      final away = dom.chroma < 8
+          ? 1.0
+          : (.55 + .45 * math.min(1, _diff(h.hue, dom.hue) / 70));
+      final s =
+          math.min(h.chroma, 72) / 72 * math.pow(share, .22) * away + p * .1;
       if (s > bestScore) (best, bestScore) = (h, s);
     }
-    return CoverPalette(Color(dom.toInt()), best == null ? null : Color(best.toInt()));
+    return CoverPalette(
+      Color(dom.toInt()),
+      best == null ? null : Color(best.toInt()),
+    );
   }
 
   static Future<CoverPalette> fromProvider(ImageProvider provider) async {
     final completer = Completer<ui.Image>();
-    final stream = ResizeImage(provider, width: 128)
-        .resolve(ImageConfiguration.empty);
+    final stream = ResizeImage(
+      provider,
+      width: 128,
+    ).resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
-    listener = ImageStreamListener((info, _) {
-      if (!completer.isCompleted) completer.complete(info.image.clone());
-      info.dispose();
-    }, onError: (e, st) {
-      if (!completer.isCompleted) completer.completeError(e, st);
-    });
+    listener = ImageStreamListener(
+      (info, _) {
+        if (!completer.isCompleted) completer.complete(info.image.clone());
+        info.dispose();
+      },
+      onError: (e, st) {
+        if (!completer.isCompleted) completer.completeError(e, st);
+      },
+    );
     stream.addListener(listener);
     try {
       final image = await completer.future.timeout(const Duration(seconds: 15));
@@ -69,28 +88,75 @@ class CoverPalette {
 
   static double _diff(double a, double b) => 180 - ((a - b).abs() - 180).abs();
 
-  ColorScheme scheme(Brightness b, {required Color fallback, bool black = false}) {
+  /// Colors for a whole screen. Surfaces take the hue of the cover, unless
+  /// [surface] gives them another one, and [black] keeps the page itself black.
+  ColorScheme scheme(
+    Brightness brightness, {
+    required Color fallback,
+    Color? surface,
+    bool black = false,
+  }) {
     final d = Hct.fromInt(dominant.toARGB32());
     final a = Hct.fromInt((accent ?? fallback).toARGB32());
-    final grey = d.chroma < 8;
-    final sc = grey ? 3.0 : math.min(math.max(d.chroma, 12), 26).toDouble();
-    final ac = math.min(math.max(a.chroma, 36), 76).toDouble();
-    Color s(double tone, [double k = 1]) => Color(Hct.from(d.hue, sc * k, tone).toInt());
-    Color p(double tone, [double k = 1]) => Color(Hct.from(a.hue, ac * k, tone).toInt());
-    final dark = b == Brightness.dark;
-    final base = ColorScheme.fromSeed(seedColor: accent ?? fallback, brightness: b);
-    return dark
-        ? base.copyWith(
-            primary: p(78), onPrimary: p(12, .5), primaryContainer: s(24, 1.25), onPrimaryContainer: s(94, .3),
-            secondaryContainer: s(26), onSecondaryContainer: s(92, .35),
-            surface: black ? Colors.black : s(8), onSurface: s(95, .2), onSurfaceVariant: s(78, .4),
-            surfaceContainerLowest: s(4), surfaceContainerLow: s(11), surfaceContainer: s(14), surfaceContainerHigh: s(18), surfaceContainerHighest: s(23),
-            outline: s(55, .5), outlineVariant: s(28, .8), surfaceTint: Colors.transparent)
-        : base.copyWith(
-            primary: p(42), onPrimary: Colors.white, primaryContainer: s(88, .8), onPrimaryContainer: s(12),
-            secondaryContainer: s(90, .7), onSecondaryContainer: s(15),
-            surface: s(97.5, .25), onSurface: s(10, .5), onSurfaceVariant: s(38, .6),
-            surfaceContainerLowest: Colors.white, surfaceContainerLow: s(96, .35), surfaceContainer: s(94, .45), surfaceContainerHigh: s(92, .5), surfaceContainerHighest: s(89, .6),
-            outline: s(50, .5), outlineVariant: s(82, .5), surfaceTint: Colors.transparent);
+    final f = surface == null ? d : Hct.fromInt(surface.toARGB32());
+    //A grey cover (or a grey picked by hand) stays grey
+    final dc = d.chroma < 8 ? 3.0 : d.chroma.clamp(12, 26).toDouble();
+    final ac = a.chroma < 6 ? a.chroma : a.chroma.clamp(36, 76).toDouble();
+    final fc = surface == null ? dc : math.min(f.chroma, 8.0);
+
+    Color hct(double hue, double chroma, double tone) =>
+        Color(Hct.from(hue, chroma, tone).toInt());
+    Color s(double tone, [double k = 1]) => hct(f.hue, fc * k, tone);
+    Color c(double tone, [double k = 1]) => hct(d.hue, dc * k, tone);
+    Color p(double tone, [double k = 1]) => hct(a.hue, ac * k, tone);
+
+    final base = ColorScheme.fromSeed(
+      seedColor: accent ?? fallback,
+      brightness: brightness,
+    );
+    if (brightness == Brightness.light) {
+      return base.copyWith(
+        primary: p(42),
+        onPrimary: Colors.white,
+        primaryContainer: c(88, .8),
+        onPrimaryContainer: c(12),
+        secondary: p(42),
+        onSecondary: Colors.white,
+        secondaryContainer: c(90, .7),
+        onSecondaryContainer: c(15),
+        surface: s(97.5, .25),
+        onSurface: s(10, .5),
+        onSurfaceVariant: s(38, .6),
+        surfaceContainerLowest: Colors.white,
+        surfaceContainerLow: s(95.5, .35),
+        surfaceContainer: s(93.5, .45),
+        surfaceContainerHigh: s(91.5, .5),
+        surfaceContainerHighest: s(88.5, .6),
+        outline: s(50, .5),
+        outlineVariant: s(82, .5),
+        surfaceTint: Colors.transparent,
+      );
+    }
+    return base.copyWith(
+      primary: p(78),
+      onPrimary: p(12, .5),
+      primaryContainer: c(24, 1.25),
+      onPrimaryContainer: c(94, .3),
+      secondary: p(78),
+      onSecondary: p(12, .5),
+      secondaryContainer: c(26),
+      onSecondaryContainer: c(92, .35),
+      surface: black ? Colors.black : s(8),
+      onSurface: s(95, .2),
+      onSurfaceVariant: s(78, .4),
+      surfaceContainerLowest: s(black ? 0 : 4),
+      surfaceContainerLow: s(black ? 7 : 11.5),
+      surfaceContainer: s(black ? 10 : 14.5),
+      surfaceContainerHigh: s(black ? 14 : 18.5),
+      surfaceContainerHighest: s(black ? 19 : 23.5),
+      outline: s(55, .5),
+      outlineVariant: s(28, .8),
+      surfaceTint: Colors.transparent,
+    );
   }
 }

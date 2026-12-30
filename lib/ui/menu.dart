@@ -14,35 +14,53 @@ import '../api/download.dart';
 import '../utils/navigator_keys.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
-import '../ui/cached_image.dart';
-import 'widgets/wheel_picker.dart';
 import '../ui/details_screens.dart';
 import '../ui/error.dart';
+import 'theme/cover_theme.dart';
+import 'theme/look.dart';
+import 'widgets/buttons.dart';
+import 'widgets/cover.dart';
+import 'widgets/page.dart';
+import 'widgets/scrolling_text.dart';
+import 'widgets/states.dart';
+import 'widgets/wheel_picker.dart';
 
 class MenuSheet {
   Function navigateCallback;
 
   // Use no-op callback if not provided
-  MenuSheet({Function? navigateCallback}) : navigateCallback = navigateCallback ?? (() {});
+  MenuSheet({Function? navigateCallback})
+    : navigateCallback = navigateCallback ?? (() {});
 
   //===================
   // DEFAULT
   //===================
 
-  void show(BuildContext context, List<Widget> options) {
+  /// The sheet that is open, there is only one at a time
+  static ModalRoute? _sheet;
+
+  void show(
+    BuildContext context,
+    List<Widget> options, {
+    Widget? header,
+    String? cover,
+  }) {
+    //Over the mini player and the tabs, so on the outer navigator
     showModalBottomSheet(
-        isScrollControlled: true,
-        context: context,
-        builder: (BuildContext context) {
-          return ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: (MediaQuery.of(context).orientation == Orientation.landscape) ? 220 : 350,
-            ),
-            child: SingleChildScrollView(
-              child: Column(children: options),
-            ),
-          );
-        });
+      isScrollControlled: true,
+      useRootNavigator: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 640),
+      context: context,
+      builder: (BuildContext context) {
+        _sheet = ModalRoute.of(context);
+        return CoverTheme(
+          url: cover,
+          child: _Sheet(header: header, options: options),
+        );
+      },
+    );
   }
 
   //===================
@@ -50,82 +68,26 @@ class MenuSheet {
   //===================
 
   void showWithTrack(BuildContext context, Track track, List<Widget> options) {
-    showModalBottomSheet(
-        isScrollControlled: true,
-        context: context,
-        builder: (BuildContext context) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                height: 16.0,
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.max,
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: <Widget>[
-                  Semantics(
-                    label: 'Album art'.i18n,
-                    image: true,
-                    child: CachedImage(
-                      url: track.albumArt?.full ?? '',
-                      height: 128,
-                      width: 128,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 240.0,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          track.title ?? '',
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 22.0, fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          track.artistString ?? '',
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: const TextStyle(fontSize: 20.0),
-                        ),
-                        Container(
-                          height: 8.0,
-                        ),
-                        Text(
-                          track.album?.title ?? '',
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                        ),
-                        Text(track.durationString ?? '')
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                height: 16.0,
-              ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: (MediaQuery.of(context).orientation == Orientation.landscape) ? 200 : 350,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(children: options),
-                ),
-              )
-            ],
-          );
-        });
+    show(
+      context,
+      options,
+      cover: track.albumArt?.thumb,
+      header: _SheetHeader(
+        cover: track.albumArt?.thumb,
+        title: track.title ?? '',
+        subtitle: track.artistString,
+        details: [track.album?.title, track.durationString],
+      ),
+    );
   }
 
   //Default track options
-  void defaultTrackMenu(Track track,
-      {required BuildContext context, List<Widget> options = const [], Function? onRemove}) {
+  void defaultTrackMenu(
+    Track track, {
+    required BuildContext context,
+    List<Widget> options = const [],
+    Function? onRemove,
+  }) {
     showWithTrack(context, track, [
       addToQueueNext(track, context),
       addToQueue(track, context),
@@ -138,8 +100,11 @@ class MenuSheet {
       shareTile('track', track.id ?? ''),
       playMix(track, context),
       showAlbum(track.album!, context),
-      ...List.generate(track.artists?.length ?? 0, (i) => showArtist(track.artists![i], context)),
-      ...options
+      ...List.generate(
+        track.artists?.length ?? 0,
+        (i) => showArtist(track.artists![i], context),
+      ),
+      ...options,
     ]);
   }
 
@@ -148,82 +113,96 @@ class MenuSheet {
   //===================
 
   Widget addToQueueNext(Track t, BuildContext context) => ListTile(
-      title: Text('Play next'.i18n),
-      leading: const Icon(Icons.playlist_play),
-      onTap: () async {
-        //-1 = next
-        await GetIt.I<AudioPlayerHandler>().insertQueueItem(-1, t.toMediaItem());
-        if (context.mounted) _close(context);
-      });
+    title: Text('Play next'.i18n),
+    leading: const Icon(Icons.queue_play_next_rounded),
+    onTap: () async {
+      //-1 = next
+      await GetIt.I<AudioPlayerHandler>().insertQueueItem(-1, t.toMediaItem());
+      close();
+    },
+  );
 
   Widget addToQueue(Track t, BuildContext context) => ListTile(
-      title: Text('Add to queue'.i18n),
-      leading: const Icon(Icons.playlist_add),
-      onTap: () async {
-        await GetIt.I<AudioPlayerHandler>().addQueueItem(t.toMediaItem());
-        if (context.mounted) _close(context);
-      });
+    title: Text('Add to queue'.i18n),
+    leading: const Icon(Icons.queue_music_rounded),
+    onTap: () async {
+      await GetIt.I<AudioPlayerHandler>().addQueueItem(t.toMediaItem());
+      close();
+    },
+  );
 
   Widget addTrackFavorite(Track t, BuildContext context) => ListTile(
-      title: Text('Add track to favorites'.i18n),
-      leading: const Icon(Icons.favorite),
-      onTap: () async {
-        await deezerAPI.addFavoriteTrack(t.id!);
-        //Make track offline, if favorites are offline
-        Playlist p = Playlist(id: deezerAPI.favoritesPlaylistId);
-        if (await downloadManager.checkOffline(playlist: p)) {
-          downloadManager.addOfflinePlaylist(p);
-        }
-        Fluttertoast.showToast(
-            msg: 'Added to library'.i18n, gravity: ToastGravity.BOTTOM, toastLength: Toast.LENGTH_SHORT);
-        //Add to cache
-        cache.libraryTracks ??= [];
-        cache.libraryTracks?.add(t.id!);
+    title: Text('Add track to favorites'.i18n),
+    leading: const Icon(Icons.favorite_border_rounded),
+    onTap: () async {
+      await deezerAPI.addFavoriteTrack(t.id!);
+      //Make track offline, if favorites are offline
+      Playlist p = Playlist(id: deezerAPI.favoritesPlaylistId);
+      if (await downloadManager.checkOffline(playlist: p)) {
+        downloadManager.addOfflinePlaylist(p);
+      }
+      Fluttertoast.showToast(
+        msg: 'Added to library'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      //Add to cache
+      cache.libraryTracks ??= [];
+      cache.libraryTracks?.add(t.id!);
 
-        if (context.mounted) _close(context);
-      });
+      close();
+    },
+  );
 
   Widget downloadTrack(Track t, BuildContext context) => ListTile(
-        title: Text('Download'.i18n),
-        leading: const Icon(Icons.file_download),
-        onTap: () async {
-          if (await downloadManager.addOfflineTrack(t, private: false, isSingleton: true) != false) {
-            showDownloadStartedToast();
-          }
-          if (context.mounted) _close(context);
-        },
-      );
+    title: Text('Download'.i18n),
+    leading: const Icon(Icons.download_rounded),
+    onTap: () async {
+      if (await downloadManager.addOfflineTrack(
+            t,
+            private: false,
+            isSingleton: true,
+          ) !=
+          false) {
+        showDownloadStartedToast();
+      }
+      close();
+    },
+  );
 
   Widget addToPlaylist(Track t, BuildContext context) => ListTile(
-        title: Text('Add to playlist'.i18n),
-        leading: const Icon(Icons.playlist_add),
-        onTap: () async {
-          //Show dialog to pick playlist
-          await showDialog(
-              context: context,
-              builder: (context) {
-                return SelectPlaylistDialog(
-                    track: t,
-                    callback: (Playlist p) async {
-                      await deezerAPI.addToPlaylist(t.id!, p.id!);
-                      //Update the playlist if offline
-                      if (await downloadManager.checkOffline(playlist: p)) {
-                        downloadManager.addOfflinePlaylist(p);
-                      }
-                      Fluttertoast.showToast(
-                        msg: 'Track added to'.i18n + ' ${p.title}',
-                        toastLength: Toast.LENGTH_SHORT,
-                        gravity: ToastGravity.BOTTOM,
-                      );
-                    });
-              });
-          if (context.mounted) _close(context);
+    title: Text('Add to playlist'.i18n),
+    leading: const Icon(Icons.playlist_add_rounded),
+    onTap: () async {
+      //Show dialog to pick playlist
+      await showDialog(
+        context: context,
+        builder: (context) {
+          return SelectPlaylistDialog(
+            track: t,
+            callback: (Playlist p) async {
+              await deezerAPI.addToPlaylist(t.id!, p.id!);
+              //Update the playlist if offline
+              if (await downloadManager.checkOffline(playlist: p)) {
+                downloadManager.addOfflinePlaylist(p);
+              }
+              Fluttertoast.showToast(
+                msg: 'Track added to'.i18n + ' ${p.title}',
+                toastLength: Toast.LENGTH_SHORT,
+                gravity: ToastGravity.BOTTOM,
+              );
+            },
+          );
         },
       );
+      close();
+    },
+  );
 
-  Widget removeFromPlaylist(Track t, Playlist p, BuildContext context) => ListTile(
+  Widget removeFromPlaylist(Track t, Playlist p, BuildContext context) =>
+      ListTile(
         title: Text('Remove from playlist'.i18n),
-        leading: const Icon(Icons.delete),
+        leading: const Icon(Icons.delete_outline_rounded),
         onTap: () async {
           await deezerAPI.removeFromPlaylist(t.id!, p.id!);
           Fluttertoast.showToast(
@@ -231,108 +210,137 @@ class MenuSheet {
             toastLength: Toast.LENGTH_SHORT,
             gravity: ToastGravity.BOTTOM,
           );
-          if (context.mounted) _close(context);
+          close();
         },
       );
 
-  Widget removeFavoriteTrack(Track t, BuildContext context, {onUpdate}) => ListTile(
-        title: Text('Remove favorite'.i18n),
-        leading: const Icon(Icons.delete),
-        onTap: () async {
-          await deezerAPI.removeFavorite(t.id!);
-          //Check if favorites playlist is offline, update it
-          Playlist p = Playlist(id: deezerAPI.favoritesPlaylistId);
-          if (await downloadManager.checkOffline(playlist: p)) {
-            await downloadManager.addOfflinePlaylist(p);
-          }
-          //Remove from cache
-          cache.libraryTracks?.removeWhere((i) => i == t.id);
-          Fluttertoast.showToast(
-              msg: 'Track removed from library'.i18n, toastLength: Toast.LENGTH_SHORT, gravity: ToastGravity.BOTTOM);
-          if (onUpdate != null) onUpdate();
-          if (context.mounted) _close(context);
-        },
+  Widget removeFavoriteTrack(
+    Track t,
+    BuildContext context, {
+    Function? onUpdate,
+  }) => ListTile(
+    title: Text('Remove favorite'.i18n),
+    leading: const Icon(Icons.heart_broken_rounded),
+    onTap: () async {
+      await deezerAPI.removeFavorite(t.id!);
+      //Check if favorites playlist is offline, update it
+      Playlist p = Playlist(id: deezerAPI.favoritesPlaylistId);
+      if (await downloadManager.checkOffline(playlist: p)) {
+        await downloadManager.addOfflinePlaylist(p);
+      }
+      //Remove from cache
+      cache.libraryTracks?.removeWhere((i) => i == t.id);
+      Fluttertoast.showToast(
+        msg: 'Track removed from library'.i18n,
+        toastLength: Toast.LENGTH_SHORT,
+        gravity: ToastGravity.BOTTOM,
       );
+      if (onUpdate != null) onUpdate();
+      close();
+    },
+  );
 
   //Redirect to artist page (ie from track)
   Widget showArtist(Artist a, BuildContext context) => ListTile(
-        title: Text(
-          'Go to'.i18n + ' ${a.name}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        leading: const Icon(Icons.recent_actors),
-        onTap: () {
-          if (context.mounted) _close(context);
-          customNavigatorKey.currentState?.push(MaterialPageRoute(builder: (context) => ArtistDetails(a)));
-
-          navigateCallback();
-        },
+    title: Text(
+      'Go to'.i18n + ' ${a.name}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+    leading: const Icon(Icons.person_rounded),
+    onTap: () {
+      close();
+      customNavigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (context) => ArtistDetails(a)),
       );
+
+      navigateCallback();
+    },
+  );
 
   Widget showAlbum(Album a, BuildContext context) => ListTile(
-        title: Text(
-          'Go to'.i18n + ' ${a.title}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        leading: const Icon(Icons.album),
-        onTap: () {
-          if (context.mounted) _close(context);
-          customNavigatorKey.currentState?.push(MaterialPageRoute(builder: (context) => AlbumDetails(a)));
-
-          navigateCallback();
-        },
+    title: Text(
+      'Go to'.i18n + ' ${a.title}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+    leading: const Icon(Icons.album_rounded),
+    onTap: () {
+      close();
+      customNavigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (context) => AlbumDetails(a)),
       );
+
+      navigateCallback();
+    },
+  );
 
   Widget playMix(Track track, BuildContext context) => ListTile(
-        title: Text('Play mix'.i18n),
-        leading: const Icon(Icons.online_prediction),
-        onTap: () async {
-          GetIt.I<AudioPlayerHandler>().playMix(track.id!, track.title!);
-          if (context.mounted) _close(context);
-        },
-      );
+    title: Text('Play mix'.i18n),
+    leading: const Icon(Icons.sensors_rounded),
+    onTap: () async {
+      GetIt.I<AudioPlayerHandler>().playMix(track.id!, track.title!);
+      close();
+    },
+  );
 
   Widget offlineTrack(Track track, BuildContext context) => FutureBuilder(
-        future: downloadManager.checkOffline(track: track),
-        builder: (innerContext, snapshot) {
-          bool isOffline = snapshot.data ?? (track.offline ?? false);
-          return ListTile(
-            title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
-            leading: const Icon(Icons.offline_pin),
-            onTap: () async {
-              if (isOffline) {
-                await downloadManager.removeOfflineTracks([track]);
-                Fluttertoast.showToast(
-                    msg: 'Track removed from offline!'.i18n,
-                    gravity: ToastGravity.BOTTOM,
-                    toastLength: Toast.LENGTH_SHORT);
-              } else {
-                await downloadManager.addOfflineTrack(track, private: true);
-              }
-              if (context.mounted) _close(context);
-            },
-          );
+    future: downloadManager.checkOffline(track: track),
+    builder: (innerContext, snapshot) {
+      bool isOffline = snapshot.data ?? (track.offline ?? false);
+      return ListTile(
+        title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
+        leading: const Icon(Icons.offline_pin_rounded),
+        onTap: () async {
+          if (isOffline) {
+            await downloadManager.removeOfflineTracks([track]);
+            Fluttertoast.showToast(
+              msg: 'Track removed from offline!'.i18n,
+              gravity: ToastGravity.BOTTOM,
+              toastLength: Toast.LENGTH_SHORT,
+            );
+          } else {
+            await downloadManager.addOfflineTrack(track, private: true);
+          }
+          close();
         },
       );
+    },
+  );
 
   //===================
   // ALBUM
   //===================
 
   //Default album options
-  void defaultAlbumMenu(Album album,
-      {required BuildContext context, List<Widget> options = const [], Function? onRemove}) {
-    show(context, [
-      (album.library != null && onRemove != null)
-          ? removeAlbum(album, context, onRemove: onRemove)
-          : libraryAlbum(album, context),
-      downloadAlbum(album, context),
-      offlineAlbum(album, context),
-      shareTile('album', album.id!),
-      ...options
-    ]);
+  void defaultAlbumMenu(
+    Album album, {
+    required BuildContext context,
+    List<Widget> options = const [],
+    Function? onRemove,
+  }) {
+    show(
+      context,
+      [
+        (album.library != null && onRemove != null)
+            ? removeAlbum(album, context, onRemove: onRemove)
+            : libraryAlbum(album, context),
+        downloadAlbum(album, context),
+        offlineAlbum(album, context),
+        shareTile('album', album.id!),
+        ...options,
+      ],
+      cover: album.art?.thumb,
+      header: _SheetHeader(
+        cover: album.art?.thumb,
+        title: album.title ?? '',
+        subtitle: album.artistString,
+        details: [
+          if ((album.releaseDate ?? '').length >= 4)
+            album.releaseDate!.substring(0, 4),
+        ],
+      ),
+    );
   }
 
   //===================
@@ -340,257 +348,493 @@ class MenuSheet {
   //===================
 
   Widget downloadAlbum(Album a, BuildContext context) => ListTile(
-      title: Text('Download'.i18n),
-      leading: const Icon(Icons.file_download),
-      onTap: () async {
-        if (context.mounted) _close(context);
-        if (await downloadManager.addOfflineAlbum(a, private: false) != false) {
-          showDownloadStartedToast();
-        }
-      });
+    title: Text('Download'.i18n),
+    leading: const Icon(Icons.download_rounded),
+    onTap: () async {
+      close();
+      if (await downloadManager.addOfflineAlbum(a, private: false) != false) {
+        showDownloadStartedToast();
+      }
+    },
+  );
 
   Widget offlineAlbum(Album a, BuildContext context) => ListTile(
-        title: Text('Make offline'.i18n),
-        leading: const Icon(Icons.offline_pin),
-        onTap: () async {
-          await deezerAPI.addFavoriteAlbum(a.id!);
-          await downloadManager.addOfflineAlbum(a, private: true);
-          if (context.mounted) _close(context);
-          showDownloadStartedToast();
-        },
-      );
+    title: Text('Make offline'.i18n),
+    leading: const Icon(Icons.offline_pin_rounded),
+    onTap: () async {
+      await deezerAPI.addFavoriteAlbum(a.id!);
+      await downloadManager.addOfflineAlbum(a, private: true);
+      close();
+      showDownloadStartedToast();
+    },
+  );
 
   Widget libraryAlbum(Album a, BuildContext context) => ListTile(
-        title: Text('Add to library'.i18n),
-        leading: const Icon(Icons.library_music),
-        onTap: () async {
-          await deezerAPI.addFavoriteAlbum(a.id!);
-          Fluttertoast.showToast(msg: 'Added to library'.i18n, gravity: ToastGravity.BOTTOM);
-          if (context.mounted) _close(context);
-        },
+    title: Text('Add to library'.i18n),
+    leading: const Icon(Icons.library_add_rounded),
+    onTap: () async {
+      await deezerAPI.addFavoriteAlbum(a.id!);
+      Fluttertoast.showToast(
+        msg: 'Added to library'.i18n,
+        gravity: ToastGravity.BOTTOM,
       );
+      close();
+    },
+  );
 
   //Remove album from favorites
-  Widget removeAlbum(Album a, BuildContext context, {required Function onRemove}) => ListTile(
-        title: Text('Remove album'.i18n),
-        leading: const Icon(Icons.delete),
-        onTap: () async {
-          await deezerAPI.removeAlbum(a.id!);
-          await downloadManager.removeOfflineAlbum(a.id!);
-          Fluttertoast.showToast(
-            msg: 'Album removed'.i18n,
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.BOTTOM,
-          );
-          onRemove();
-          if (context.mounted) _close(context);
-        },
+  Widget removeAlbum(
+    Album a,
+    BuildContext context, {
+    required Function onRemove,
+  }) => ListTile(
+    title: Text('Remove album'.i18n),
+    leading: const Icon(Icons.delete_outline_rounded),
+    onTap: () async {
+      await deezerAPI.removeAlbum(a.id!);
+      await downloadManager.removeOfflineAlbum(a.id!);
+      Fluttertoast.showToast(
+        msg: 'Album removed'.i18n,
+        toastLength: Toast.LENGTH_SHORT,
+        gravity: ToastGravity.BOTTOM,
       );
+      onRemove();
+      close();
+    },
+  );
 
   //===================
   // ARTIST
   //===================
 
-  void defaultArtistMenu(Artist artist,
-      {required BuildContext context, List<Widget> options = const [], Function? onRemove}) {
-    show(context, [
-      (artist.library != null) ? removeArtist(artist, context, onRemove: onRemove) : favoriteArtist(artist, context),
-      shareTile('artist', artist.id!),
-      ...options
-    ]);
+  void defaultArtistMenu(
+    Artist artist, {
+    required BuildContext context,
+    List<Widget> options = const [],
+    Function? onRemove,
+  }) {
+    show(
+      context,
+      [
+        (artist.library != null)
+            ? removeArtist(artist, context, onRemove: onRemove)
+            : favoriteArtist(artist, context),
+        shareTile('artist', artist.id!),
+        ...options,
+      ],
+      cover: artist.picture?.thumb,
+      header: _SheetHeader(
+        cover: artist.picture?.thumb,
+        circular: true,
+        title: artist.name ?? '',
+      ),
+    );
   }
 
   //===================
   // ARTIST OPTIONS
   //===================
 
-  Widget removeArtist(Artist a, BuildContext context, {Function? onRemove}) => ListTile(
+  Widget removeArtist(Artist a, BuildContext context, {Function? onRemove}) =>
+      ListTile(
         title: Text('Remove from favorites'.i18n),
-        leading: const Icon(Icons.delete),
+        leading: const Icon(Icons.heart_broken_rounded),
         onTap: () async {
           await deezerAPI.removeArtist(a.id!);
           Fluttertoast.showToast(
-              msg: 'Artist removed from library'.i18n, toastLength: Toast.LENGTH_SHORT, gravity: ToastGravity.BOTTOM);
+            msg: 'Artist removed from library'.i18n,
+            toastLength: Toast.LENGTH_SHORT,
+            gravity: ToastGravity.BOTTOM,
+          );
           if (onRemove != null) onRemove();
-          if (context.mounted) _close(context);
+          close();
         },
       );
 
   Widget favoriteArtist(Artist a, BuildContext context) => ListTile(
-        title: Text('Add to favorites'.i18n),
-        leading: const Icon(Icons.favorite),
-        onTap: () async {
-          await deezerAPI.addFavoriteArtist(a.id!);
-          Fluttertoast.showToast(
-              msg: 'Added to library'.i18n, toastLength: Toast.LENGTH_SHORT, gravity: ToastGravity.BOTTOM);
-          if (context.mounted) _close(context);
-        },
+    title: Text('Add to favorites'.i18n),
+    leading: const Icon(Icons.favorite_border_rounded),
+    onTap: () async {
+      await deezerAPI.addFavoriteArtist(a.id!);
+      Fluttertoast.showToast(
+        msg: 'Added to library'.i18n,
+        toastLength: Toast.LENGTH_SHORT,
+        gravity: ToastGravity.BOTTOM,
       );
+      close();
+    },
+  );
 
   //===================
   // PLAYLIST
   //===================
 
-  void defaultPlaylistMenu(Playlist playlist,
-      {required BuildContext context, List<Widget> options = const [], Function? onRemove, Function? onUpdate}) {
-    show(context, [
-      (playlist.library != null)
-          ? removePlaylistLibrary(playlist, context, onRemove: onRemove)
-          : addPlaylistLibrary(playlist, context),
-      addPlaylistOffline(playlist, context),
-      downloadPlaylist(playlist, context),
-      shareTile('playlist', playlist.id!),
-      if (playlist.user?.id == deezerAPI.userId) editPlaylist(playlist, context: context, onUpdate: onUpdate),
-      ...options
-    ]);
+  void defaultPlaylistMenu(
+    Playlist playlist, {
+    required BuildContext context,
+    List<Widget> options = const [],
+    Function? onRemove,
+    Function? onUpdate,
+  }) {
+    show(
+      context,
+      [
+        (playlist.library != null)
+            ? removePlaylistLibrary(playlist, context, onRemove: onRemove)
+            : addPlaylistLibrary(playlist, context),
+        addPlaylistOffline(playlist, context),
+        downloadPlaylist(playlist, context),
+        shareTile('playlist', playlist.id!),
+        if (playlist.user?.id == deezerAPI.userId)
+          editPlaylist(playlist, context: context, onUpdate: onUpdate),
+        ...options,
+      ],
+      cover: playlist.image?.thumb,
+      header: _SheetHeader(
+        cover: playlist.image?.thumb,
+        title: playlist.title ?? '',
+        subtitle: playlist.user?.name,
+        details: [
+          if ((playlist.trackCount ?? 0) > 0) tracksCount(playlist.trackCount!),
+        ],
+      ),
+    );
   }
 
   //===================
   // PLAYLIST OPTIONS
   //===================
 
-  Widget removePlaylistLibrary(Playlist p, BuildContext context, {Function? onRemove}) => ListTile(
-        title: Text('Remove from library'.i18n),
-        leading: const Icon(Icons.delete),
-        onTap: () async {
-          if (p.user?.id?.trim() == deezerAPI.userId) {
-            //Delete playlist if own
-            await deezerAPI.deletePlaylist(p.id!);
-          } else {
-            //Just remove from library
-            await deezerAPI.removePlaylist(p.id!);
-          }
-          downloadManager.removeOfflinePlaylist(p.id!);
-          if (onRemove != null) onRemove();
-          if (context.mounted) _close(context);
-        },
-      );
+  Widget removePlaylistLibrary(
+    Playlist p,
+    BuildContext context, {
+    Function? onRemove,
+  }) => ListTile(
+    title: Text('Remove from library'.i18n),
+    leading: const Icon(Icons.delete_outline_rounded),
+    onTap: () async {
+      if (p.user?.id?.trim() == deezerAPI.userId) {
+        //Delete playlist if own
+        await deezerAPI.deletePlaylist(p.id!);
+      } else {
+        //Just remove from library
+        await deezerAPI.removePlaylist(p.id!);
+      }
+      downloadManager.removeOfflinePlaylist(p.id!);
+      if (onRemove != null) onRemove();
+      close();
+    },
+  );
 
   Widget addPlaylistLibrary(Playlist p, BuildContext context) => ListTile(
-        title: Text('Add playlist to library'.i18n),
-        leading: const Icon(Icons.favorite),
-        onTap: () async {
-          await deezerAPI.addPlaylist(p.id!);
-          Fluttertoast.showToast(msg: 'Added playlist to library'.i18n, gravity: ToastGravity.BOTTOM);
-          if (context.mounted) _close(context);
-        },
+    title: Text('Add playlist to library'.i18n),
+    leading: const Icon(Icons.favorite_border_rounded),
+    onTap: () async {
+      await deezerAPI.addPlaylist(p.id!);
+      Fluttertoast.showToast(
+        msg: 'Added playlist to library'.i18n,
+        gravity: ToastGravity.BOTTOM,
       );
+      close();
+    },
+  );
 
   Widget addPlaylistOffline(Playlist p, BuildContext context) => ListTile(
-        title: Text('Make playlist offline'.i18n),
-        leading: const Icon(Icons.offline_pin),
-        onTap: () async {
-          //Add to library
-          await deezerAPI.addPlaylist(p.id!);
-          downloadManager.addOfflinePlaylist(p, private: true);
-          if (context.mounted) _close(context);
-          showDownloadStartedToast();
-        },
-      );
+    title: Text('Make playlist offline'.i18n),
+    leading: const Icon(Icons.offline_pin_rounded),
+    onTap: () async {
+      //Add to library
+      await deezerAPI.addPlaylist(p.id!);
+      downloadManager.addOfflinePlaylist(p, private: true);
+      close();
+      showDownloadStartedToast();
+    },
+  );
 
   Widget downloadPlaylist(Playlist p, BuildContext context) => ListTile(
-        title: Text('Download playlist'.i18n),
-        leading: const Icon(Icons.file_download),
-        onTap: () async {
-          if (context.mounted) _close(context);
-          if (await downloadManager.addOfflinePlaylist(p, private: false) != false) {
-            showDownloadStartedToast();
-          }
-        },
-      );
+    title: Text('Download playlist'.i18n),
+    leading: const Icon(Icons.download_rounded),
+    onTap: () async {
+      close();
+      if (await downloadManager.addOfflinePlaylist(p, private: false) !=
+          false) {
+        showDownloadStartedToast();
+      }
+    },
+  );
 
-  Widget editPlaylist(Playlist p, {required BuildContext context, Function? onUpdate}) => ListTile(
-        title: Text('Edit playlist'.i18n),
-        leading: const Icon(Icons.edit),
-        onTap: () async {
-          await showDialog(context: context, builder: (context) => CreatePlaylistDialog(playlist: p));
-          if (context.mounted) _close(context);
-          if (onUpdate != null) onUpdate();
-        },
+  Widget editPlaylist(
+    Playlist p, {
+    required BuildContext context,
+    Function? onUpdate,
+  }) => ListTile(
+    title: Text('Edit playlist'.i18n),
+    leading: const Icon(Icons.edit_rounded),
+    onTap: () async {
+      await showDialog(
+        context: context,
+        builder: (context) => CreatePlaylistDialog(playlist: p),
       );
+      close();
+      if (onUpdate != null) onUpdate();
+    },
+  );
 
   //===================
   // SHOW/EPISODE
   //===================
 
-  defaultShowEpisodeMenu(Show s, ShowEpisode e, {required BuildContext context, List<Widget> options = const []}) {
-    show(context, [shareTile('episode', e.id!), shareShow(s.id!), downloadExternalEpisode(e), ...options]);
+  void defaultShowEpisodeMenu(
+    Show s,
+    ShowEpisode e, {
+    required BuildContext context,
+    List<Widget> options = const [],
+  }) {
+    show(
+      context,
+      [
+        shareTile('episode', e.id!),
+        shareShow(s.id!),
+        downloadExternalEpisode(e),
+        ...options,
+      ],
+      cover: s.art?.thumb,
+      header: _SheetHeader(
+        cover: s.art?.thumb,
+        title: e.title ?? '',
+        subtitle: s.name,
+        details: [if (e.duration != null) e.durationString],
+      ),
+    );
   }
 
   Widget shareShow(String id) => ListTile(
-        title: Text('Share show'.i18n),
-        leading: const Icon(Icons.share),
-        onTap: () async {
-          SharePlus.instance.share(ShareParams(text: 'https://deezer.com/show/$id'));
-        },
+    title: Text('Share show'.i18n),
+    leading: const Icon(Icons.share_rounded),
+    onTap: () async {
+      SharePlus.instance.share(
+        ShareParams(text: 'https://deezer.com/show/$id'),
       );
+    },
+  );
 
   //Open direct download link in browser
   Widget downloadExternalEpisode(ShowEpisode e) => ListTile(
-        title: Text('Download externally'.i18n),
-        leading: const Icon(Icons.file_download),
-        onTap: () async {
-          if (e.url != null) await launchUrlString(e.url!);
-        },
-      );
+    title: Text('Download externally'.i18n),
+    leading: const Icon(Icons.download_rounded),
+    onTap: () async {
+      if (e.url != null) await launchUrlString(e.url!);
+    },
+  );
 
   //===================
   // OTHER
   //===================
 
-  showDownloadStartedToast() {
-    Fluttertoast.showToast(msg: 'Downloads added!'.i18n, gravity: ToastGravity.BOTTOM, toastLength: Toast.LENGTH_SHORT);
+  void showDownloadStartedToast() {
+    Fluttertoast.showToast(
+      msg: 'Downloads added!'.i18n,
+      gravity: ToastGravity.BOTTOM,
+      toastLength: Toast.LENGTH_SHORT,
+    );
   }
 
   //Create playlist
   Future createPlaylist(BuildContext context) async {
     await showDialog(
-        context: context,
-        builder: (BuildContext context) {
-          return const CreatePlaylistDialog();
-        });
+      context: context,
+      builder: (BuildContext context) {
+        return const CreatePlaylistDialog();
+      },
+    );
   }
 
   Widget shareTile(String type, String id) => ListTile(
-        title: Text('Share'.i18n),
-        leading: const Icon(Icons.share),
-        onTap: () async {
-          SharePlus.instance.share(ShareParams(text: 'https://deezer.com/$type/$id'));
-        },
+    title: Text('Share'.i18n),
+    leading: const Icon(Icons.share_rounded),
+    onTap: () async {
+      SharePlus.instance.share(
+        ShareParams(text: 'https://deezer.com/$type/$id'),
       );
+    },
+  );
 
   Widget sleepTimer(BuildContext context) => ListTile(
-        title: Text('Sleep timer'.i18n),
-        leading: const Icon(Icons.access_time),
-        onTap: () async {
-          showDialog(
-              context: context,
-              builder: (context) {
-                return const SleepTimerDialog();
-              });
+    title: Text('Sleep timer'.i18n),
+    leading: const Icon(Icons.bedtime_rounded),
+    onTap: () async {
+      showDialog(
+        context: context,
+        builder: (context) {
+          return const SleepTimerDialog();
         },
       );
+    },
+  );
 
   Widget wakelock(BuildContext context) => ListTile(
-        title: Text(cache.wakelock ? 'Allow screen to turn off'.i18n : 'Keep the screen on'.i18n),
-        leading: const Icon(Icons.screen_lock_portrait),
-        onTap: () async {
-          _close(context);
-          //Enable
-          if (!cache.wakelock) {
-            WakelockPlus.enable();
-            Fluttertoast.showToast(msg: 'Wakelock enabled!'.i18n, gravity: ToastGravity.BOTTOM);
-            cache.wakelock = true;
-            return;
-          }
-          //Disable
-          WakelockPlus.disable();
-          Fluttertoast.showToast(msg: 'Wakelock disabled!'.i18n, gravity: ToastGravity.BOTTOM);
-          cache.wakelock = false;
-        },
+    title: Text(
+      cache.wakelock
+          ? 'Allow screen to turn off'.i18n
+          : 'Keep the screen on'.i18n,
+    ),
+    leading: const Icon(Icons.lightbulb_outline_rounded),
+    onTap: () async {
+      close();
+      //Enable
+      if (!cache.wakelock) {
+        WakelockPlus.enable();
+        Fluttertoast.showToast(
+          msg: 'Wakelock enabled!'.i18n,
+          gravity: ToastGravity.BOTTOM,
+        );
+        cache.wakelock = true;
+        return;
+      }
+      //Disable
+      WakelockPlus.disable();
+      Fluttertoast.showToast(
+        msg: 'Wakelock disabled!'.i18n,
+        gravity: ToastGravity.BOTTOM,
       );
+      cache.wakelock = false;
+    },
+  );
 
-  void _close(BuildContext context) => Navigator.of(context).pop();
+  ///Close the sheet, if it is still there
+  static void close() {
+    final sheet = _sheet;
+    _sheet = null;
+    if (sheet == null || !sheet.isActive) return;
+    if (sheet.isCurrent) {
+      sheet.navigator?.pop();
+    } else {
+      sheet.navigator?.removeRoute(sheet);
+    }
+  }
+}
+
+/// Cover, title and what it is, at the top of a menu
+class _SheetHeader extends StatelessWidget {
+  final String? cover;
+  final bool circular;
+  final String title;
+  final String? subtitle;
+  final List<String?> details;
+  const _SheetHeader({
+    required this.cover,
+    required this.title,
+    this.subtitle,
+    this.circular = false,
+    this.details = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = context.colors.onSurfaceVariant;
+    final last = details.where((d) => (d ?? '').isNotEmpty).join(' · ');
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        context.look.margin,
+        2,
+        context.look.margin,
+        14,
+      ),
+      child: Row(
+        children: [
+          Cover(
+            cover,
+            size: 72,
+            radius: context.look.cardRadius,
+            circular: circular,
+            label: 'Album art'.i18n,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ScrollingText(title, style: context.texts.titleLarge),
+                if ((subtitle ?? '').isNotEmpty)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.texts.bodyMedium!.copyWith(color: muted),
+                  ),
+                if (last.isNotEmpty)
+                  Text(
+                    last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.texts.bodySmall!.copyWith(color: muted),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Sheet extends StatelessWidget {
+  final Widget? header;
+  final List<Widget> options;
+  const _Sheet({required this.header, required this.options});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final size = MediaQuery.sizeOf(context);
+    return Material(
+      color: c.surfaceContainerLow,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(context.look.sheetRadius),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: size.height * (size.width > size.height ? .92 : .78),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: c.onSurface.withValues(alpha: .3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            ?header,
+            if (header != null) const Divider(height: 1),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  top: 6,
+                  bottom: MediaQuery.paddingOf(context).bottom + 12,
+                ),
+                child: ListTileTheme.merge(
+                  minTileHeight: 52,
+                  titleTextStyle: context.texts.bodyLarge!.copyWith(
+                    fontSize: 15,
+                  ),
+                  child: Column(children: options),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class SleepTimerDialog extends StatefulWidget {
@@ -620,27 +864,38 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
             children: [
               Column(
                 mainAxisSize: MainAxisSize.min,
+                spacing: 8,
                 children: [
                   Text('Hours:'.i18n),
-                  WheelPicker(value: hours, min: 0, max: 69, onChanged: (v) => setState(() => hours = v)),
+                  WheelPicker(
+                    value: hours,
+                    min: 0,
+                    max: 69,
+                    onChanged: (v) => setState(() => hours = v),
+                  ),
                 ],
               ),
               Column(
                 mainAxisSize: MainAxisSize.min,
+                spacing: 8,
                 children: [
                   Text('Minutes:'.i18n),
                   WheelPicker(
-                      value: minutes, min: 0, max: 60, onChanged: (v) => setState(() => minutes = v)),
+                    value: minutes,
+                    min: 0,
+                    max: 60,
+                    onChanged: (v) => setState(() => minutes = v),
+                  ),
                 ],
               ),
             ],
           ),
-          Container(height: 4.0),
+          const SizedBox(height: 12),
           if (cache.sleepTimerTime != null)
             Text(
               'Current timer ends at'.i18n + ': ' + _endTime(),
               textAlign: TextAlign.center,
-            )
+            ),
         ],
       ),
       actions: [
@@ -660,18 +915,19 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
               Navigator.of(context).pop();
             },
           ),
-        TextButton(
+        FilledButton(
           child: Text('Save'.i18n),
           onPressed: () {
             Duration duration = Duration(hours: hours, minutes: minutes);
             cache.sleepTimer?.cancel();
             //Create timer
-            cache.sleepTimer = Stream.fromFuture(Future.delayed(duration)).listen((_) {
-              GetIt.I<AudioPlayerHandler>().pause();
-              cache.sleepTimer?.cancel();
-              cache.sleepTimerTime = null;
-              cache.sleepTimer = null;
-            });
+            cache.sleepTimer = Stream.fromFuture(Future.delayed(duration))
+                .listen((_) {
+                  GetIt.I<AudioPlayerHandler>().pause();
+                  cache.sleepTimer?.cancel();
+                  cache.sleepTimerTime = null;
+                  cache.sleepTimer = null;
+                });
             cache.sleepTimerTime = DateTime.now().add(duration);
             Navigator.of(context).pop();
           },
@@ -692,6 +948,7 @@ class SelectPlaylistDialog extends StatefulWidget {
 
 class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
   bool createNew = false;
+  late final Future<List<Playlist>> _playlists = deezerAPI.getPlaylists();
 
   @override
   Widget build(BuildContext context) {
@@ -705,51 +962,58 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
 
     return AlertDialog(
       title: Text('Select playlist'.i18n),
-      content: FutureBuilder(
-        future: deezerAPI.getPlaylists(),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            const SizedBox(
-              height: 100,
-              child: ErrorScreen(),
-            );
-          }
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const SizedBox(
-              height: 100,
-              child: Center(
-                child: CircularProgressIndicator(),
-              ),
-            );
-          }
+      contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 16),
+      content: SizedBox(
+        width: 400,
+        child: FutureBuilder(
+          future: _playlists,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return const SizedBox(height: 180, child: ErrorScreen());
+            }
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const SizedBox(height: 120, child: Loading());
+            }
 
-          List<Playlist> playlists = snapshot.data!;
-          return SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ...List.generate(
-                  playlists.length,
-                  (i) => ListTile(
-                        title: Text(playlists[i].title!),
-                        leading: CachedImage(
-                          url: playlists[i].image?.thumb ?? '',
-                        ),
-                        onTap: () {
-                          widget.callback(playlists[i]);
-                          Navigator.of(context).pop();
-                        },
-                      )),
-              ListTile(
-                title: Text('Create new playlist'.i18n),
-                leading: const Icon(Icons.add),
-                onTap: () async {
-                  setState(() {
-                    createNew = true;
-                  });
-                },
-              )
-            ]),
-          );
-        },
+            final playlists = snapshot.data!;
+            return ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  title: Text('Create new playlist'.i18n),
+                  leading: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: ShapeDecoration(
+                      color: context.colors.secondaryContainer,
+                      shape: rounded(context.look.tileRadius),
+                    ),
+                    child: Icon(
+                      Icons.add_rounded,
+                      color: context.colors.primary,
+                    ),
+                  ),
+                  onTap: () => setState(() => createNew = true),
+                ),
+                for (final playlist in playlists)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    title: Text(
+                      playlist.title ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    leading: Cover(playlist.image?.thumb, size: 48),
+                    onTap: () {
+                      widget.callback(playlist);
+                      Navigator.of(context).pop();
+                    },
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -769,8 +1033,8 @@ class _CreatePlaylistDialogState extends State<CreatePlaylistDialog> {
   int _playlistType = 1;
   String _title = '';
   String _description = '';
-  TextEditingController? _titleController;
-  TextEditingController? _descController;
+  late final TextEditingController _titleController;
+  late final TextEditingController _descController;
 
   //Create or edit mode
   bool get edit => widget.playlist != null;
@@ -790,39 +1054,47 @@ class _CreatePlaylistDialogState extends State<CreatePlaylistDialog> {
   }
 
   @override
+  void dispose() {
+    _titleController.dispose();
+    _descController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(edit ? 'Edit playlist'.i18n : 'Create playlist'.i18n),
+      scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           TextField(
             decoration: InputDecoration(labelText: 'Title'.i18n),
-            controller: _titleController ?? TextEditingController(),
+            controller: _titleController,
+            textCapitalization: TextCapitalization.sentences,
             onChanged: (String s) => _title = s,
           ),
+          const SizedBox(height: 12),
           TextField(
             onChanged: (String s) => _description = s,
-            controller: _descController ?? TextEditingController(),
+            controller: _descController,
+            textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(labelText: 'Description'.i18n),
           ),
-          Container(
-            height: 4.0,
-          ),
-          DropdownButton<int>(
-            value: _playlistType,
-            onChanged: (int? v) {
-              setState(() => _playlistType = v!);
-            },
-            items: [
-              DropdownMenuItem<int>(
-                value: 1,
-                child: Text('Private'.i18n),
-              ),
-              DropdownMenuItem<int>(
-                value: 2,
-                child: Text('Collaborative'.i18n),
-              ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (type, name) in [
+                (1, 'Private'.i18n),
+                (2, 'Collaborative'.i18n),
+              ])
+                PickChip(
+                  name,
+                  selected: _playlistType == type,
+                  onSelected: (_) => setState(() => _playlistType = type),
+                ),
             ],
           ),
         ],
@@ -832,25 +1104,38 @@ class _CreatePlaylistDialogState extends State<CreatePlaylistDialog> {
           child: Text('Cancel'.i18n),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        TextButton(
+        FilledButton(
           child: Text(edit ? 'Update'.i18n : 'Create'.i18n),
           onPressed: () async {
             if (edit) {
               //Update
               await deezerAPI.updatePlaylist(
-                  widget.playlist!.id!, _titleController!.value.text, _descController!.value.text,
-                  status: _playlistType);
-              Fluttertoast.showToast(msg: 'Playlist updated!'.i18n, gravity: ToastGravity.BOTTOM);
+                widget.playlist!.id!,
+                _titleController.value.text,
+                _descController.value.text,
+                status: _playlistType,
+              );
+              Fluttertoast.showToast(
+                msg: 'Playlist updated!'.i18n,
+                gravity: ToastGravity.BOTTOM,
+              );
             } else {
               List<String> tracks = [];
               tracks = widget.tracks?.map<String>((t) => t.id!).toList() ?? [];
-              await deezerAPI.createPlaylist(_title,
-                  status: _playlistType, description: _description, trackIds: tracks);
-              Fluttertoast.showToast(msg: 'Playlist created!'.i18n, gravity: ToastGravity.BOTTOM);
+              await deezerAPI.createPlaylist(
+                _title,
+                status: _playlistType,
+                description: _description,
+                trackIds: tracks,
+              );
+              Fluttertoast.showToast(
+                msg: 'Playlist created!'.i18n,
+                gravity: ToastGravity.BOTTOM,
+              );
             }
             if (context.mounted) Navigator.of(context).pop();
           },
-        )
+        ),
       ],
     );
   }
