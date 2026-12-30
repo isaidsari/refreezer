@@ -1,14 +1,14 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:logging/logging.dart';
+import 'package:url_launcher/url_launcher_string.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../api/deezer.dart';
 import '../api/deezer_login.dart';
 import '../api/definitions.dart';
-import '../utils/navigator_keys.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'home_screen.dart';
@@ -52,8 +52,9 @@ class _LoginWidgetState extends State<LoginWidget> {
   void _checkAvailability() async {
     bool? available = await DeezerAPI.checkAvailability();
     if (!(available ?? false)) {
+      if (!mounted) return;
       showDialog(
-          context: mainNavigatorKey.currentContext!,
+          context: context,
           builder: (context) => AlertDialog(
                 title: Text('Deezer is unavailable'.i18n),
                 content: Text(
@@ -265,8 +266,8 @@ class _LoginWidgetState extends State<LoginWidget> {
                 child: OutlinedButton(
                   child: Text('Open in browser'.i18n),
                   onPressed: () {
-                    InAppBrowser.openWithSystemBrowser(
-                        url: WebUri('https://deezer.com/register'));
+                    launchUrlString('https://deezer.com/register',
+                        mode: LaunchMode.externalApplication);
                   },
                 ),
               ),
@@ -291,51 +292,78 @@ class _LoginWidgetState extends State<LoginWidget> {
   }
 }
 
-class LoginBrowser extends StatelessWidget {
+class LoginBrowser extends StatefulWidget {
   final Function updateParent;
   const LoginBrowser(this.updateParent, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: <Widget>[
-        Expanded(
-          child: InAppWebView(
-            initialUrlRequest:
-                URLRequest(url: WebUri('https://deezer.com/login')),
-            onLoadStart:
-                (InAppWebViewController controller, WebUri? loadedUri) async {
-              //Offers URL
-              if (!loadedUri!.path.contains('/login') &&
-                  !loadedUri.path.contains('/register')) {
-                controller.evaluateJavascript(
-                    source: 'window.location.href = "/open_app"');
-              }
+  _LoginBrowserState createState() => _LoginBrowserState();
+}
 
-              //Parse arl from url
-              if (loadedUri
-                      .toString()
-                      .startsWith('intent://deezer.page.link') ||
-                  loadedUri.toString().startsWith('intent://dzr.page.link')) {
-                try {
-                  //Actual url is in `link` query parameter
-                  Uri linkUri = Uri.parse(loadedUri.queryParameters['link']!);
-                  String? arl = linkUri.queryParameters['arl'];
-                  settings.arl = arl;
-                  // Clear cookies for next login after logout
-                  CookieManager.instance().deleteAllCookies();
-                  Navigator.of(context).pop();
-                  updateParent();
-                } catch (e) {
-                  Logger.root
-                      .severe('Error loading ARL from browser login: $e');
-                }
-              }
-            },
-          ),
-        ),
-      ],
+class _LoginBrowserState extends State<LoginBrowser> {
+  late final WebViewController _controller;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (request) {
+          if (_handleArl(request.url)) return NavigationDecision.prevent;
+          return NavigationDecision.navigate;
+        },
+        onPageStarted: _onPageStarted,
+      ))
+      ..loadRequest(Uri.parse('https://deezer.com/login'));
+  }
+
+  void _onPageStarted(String url) {
+    if (_handleArl(url)) return;
+    //Logged in, ask Deezer to open its app: that link carries the ARL
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.scheme.startsWith('http')) return;
+    if (!uri.path.contains('/login') && !uri.path.contains('/register')) {
+      _controller.runJavaScript('window.location.href = "/open_app"');
+    }
+  }
+
+  //Parse arl from url, true if the url was the app link
+  bool _handleArl(String url) {
+    final arl = arlFromAppLink(url);
+    if (arl == null) return false;
+    if (_done) return true;
+    _done = true;
+    settings.arl = arl;
+    // Clear cookies for next login after logout
+    WebViewCookieManager().clearCookies();
+    Navigator.of(context).pop();
+    widget.updateParent();
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(child: WebViewWidget(controller: _controller)),
     );
+  }
+}
+
+/// ARL from the link Deezer opens its own app with, null for any other url
+String? arlFromAppLink(String url) {
+  if (!url.startsWith('intent://deezer.page.link') &&
+      !url.startsWith('intent://dzr.page.link')) {
+    return null;
+  }
+  try {
+    //Actual url is in `link` query parameter
+    Uri linkUri = Uri.parse(Uri.parse(url).queryParameters['link']!);
+    return linkUri.queryParameters['arl'];
+  } catch (e) {
+    Logger.root.severe('Error loading ARL from browser login: $e');
+    return null;
   }
 }
 

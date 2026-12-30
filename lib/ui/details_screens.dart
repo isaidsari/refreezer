@@ -1,7 +1,5 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
-import 'package:draggable_scrollbar/draggable_scrollbar.dart';
-import 'package:flutter/material.dart';
-import 'package:fluttericon/font_awesome5_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 
@@ -886,9 +884,11 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
     //Sort once per build (lazily, on first use), the getter copies and sorts the whole list
     late final List<Track> sortedTracks = sorted;
     return Scaffold(
-        body: DraggableScrollbar.rrect(
-      controller: _scrollController,
-      backgroundColor: Theme.of(context).primaryColor,
+        body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
       child: ListView(
         controller: _scrollController,
         children: <Widget>[
@@ -1068,7 +1068,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
               ),
               IconButton(
                 icon: Icon(
-                  _sort.reverse ? FontAwesome5.sort_alpha_up : FontAwesome5.sort_alpha_down,
+                  _sort.reverse ? Icons.arrow_upward : Icons.arrow_downward,
                   semanticLabel: _sort.reverse ? 'Sort descending'.i18n : 'Sort ascending'.i18n,
                 ),
                 onPressed: () => _reverse(),

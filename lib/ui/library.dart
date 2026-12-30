@@ -1,8 +1,6 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:draggable_scrollbar/draggable_scrollbar.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:fluttericon/font_awesome5_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
@@ -166,7 +164,7 @@ class LibraryScreen extends StatelessWidget {
                         title: Text('Importer'.i18n),
                         children: [
                           ListTile(
-                            leading: const Icon(FontAwesome5.spotify),
+                            leading: const Icon(Icons.playlist_add),
                             title: Text('Spotify v1'.i18n),
                             subtitle: Text(
                                 'Import Spotify playlists up to 100 tracks without any login.'
@@ -181,7 +179,7 @@ class LibraryScreen extends StatelessWidget {
                             },
                           ),
                           ListTile(
-                            leading: const Icon(FontAwesome5.spotify),
+                            leading: const Icon(Icons.playlist_add),
                             title: Text('Spotify v2'.i18n),
                             subtitle: Text(
                                 'Import any Spotify playlist, import from own Spotify library. Requires free account.'
@@ -468,8 +466,8 @@ class _LibraryTracksState extends State<LibraryTracks> {
             IconButton(
                 icon: Icon(
                   _sort.reverse
-                      ? FontAwesome5.sort_alpha_up
-                      : FontAwesome5.sort_alpha_down,
+                      ? Icons.arrow_upward
+                      : Icons.arrow_downward,
                   semanticLabel: _sort.reverse
                       ? 'Sort descending'.i18n
                       : 'Sort ascending'.i18n,
@@ -516,9 +514,11 @@ class _LibraryTracksState extends State<LibraryTracks> {
             Container(width: 8.0),
           ],
         ),
-        body: DraggableScrollbar.rrect(
-            controller: _scrollController,
-            backgroundColor: Theme.of(context).primaryColor,
+        body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
             child: ListView(
               controller: _scrollController,
               children: <Widget>[
@@ -674,8 +674,8 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
             IconButton(
               icon: Icon(
                 _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
                 semanticLabel: _sort.reverse
                     ? 'Sort descending'.i18n
                     : 'Sort ascending'.i18n,
@@ -718,9 +718,11 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
             Container(width: 8.0),
           ],
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
+        body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
           child: ListView(
             controller: _scrollController,
             children: <Widget>[
@@ -972,8 +974,8 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             IconButton(
               icon: Icon(
                 _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
                 semanticLabel: _sort.reverse
                     ? 'Sort descending'.i18n
                     : 'Sort ascending'.i18n,
@@ -1012,9 +1014,11 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             Container(width: 8.0),
           ],
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
+        body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
           child: ListView(
             controller: _scrollController,
             children: <Widget>[
@@ -1145,8 +1149,8 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             IconButton(
               icon: Icon(
                 _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
                 semanticLabel: _sort.reverse
                     ? 'Sort descending'.i18n
                     : 'Sort ascending'.i18n,
@@ -1190,9 +1194,11 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             Container(width: 8.0),
           ],
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
+        body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
           child: ListView(
             controller: _scrollController,
             children: <Widget>[
@@ -1352,9 +1358,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
           )
         ],
       ),
-      body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
+      body: Scrollbar(
+        controller: _scrollController,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
           child: ListView.builder(
             controller: _scrollController,
             itemCount: (cache.history).length,

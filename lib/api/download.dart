@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:disk_space_plus/disk_space_plus.dart';
-import 'package:filesize/filesize.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -18,6 +16,7 @@ import '../utils/navigator_keys.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/file_utils.dart';
+import '../utils/native.dart';
 
 DownloadManager downloadManager = DownloadManager();
 
@@ -699,7 +698,7 @@ class DownloadManager {
     int? playlistCount = Sqflite.firstIntValue(
         (await db!.rawQuery('SELECT COUNT(*) FROM Playlists')));
     //Free space
-    double diskSpace = await DiskSpacePlus.getFreeDiskSpace ?? 0;
+    int diskSpace = await Native.freeSpace();
     //Used space
     List<FileSystemEntity> offlineStat =
         await Directory(offlinePath!).list().toList();
@@ -713,7 +712,7 @@ class DownloadManager {
       albumCount.toString(),
       playlistCount.toString(),
       filesize(offlineSize),
-      filesize((diskSpace * 1000000).floor())
+      filesize(diskSpace)
     ]);
   }
 

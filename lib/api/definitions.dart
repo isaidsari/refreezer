@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:json_annotation/json_annotation.dart';
 import 'package:path/path.dart' as p;
@@ -1114,8 +1114,8 @@ class DeezerChannel {
               : LogoDetails.fromPrivateJson(json['logo_image']));
 
   //JSON
-  static _colorToJson(Color? c) => c?.value;
-  static _colorFromJson(int? v) => Color(v ?? Colors.blue.value);
+  static int? _colorToJson(Color? c) => c?.toARGB32();
+  static Color _colorFromJson(int? v) => v == null ? Colors.blue : Color(v);
   factory DeezerChannel.fromJson(Map<String, dynamic> json) =>
       _$DeezerChannelFromJson(json);
   Map<String, dynamic> toJson() => _$DeezerChannelToJson(this);

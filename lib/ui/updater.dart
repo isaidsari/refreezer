@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -348,7 +348,8 @@ class ReFreezerLatest {
       const InitializationSettings initializationSettings =
           InitializationSettings(
               android: androidInitializationSettings, iOS: null);
-      await flutterLocalNotificationsPlugin.initialize(initializationSettings);
+      await flutterLocalNotificationsPlugin.initialize(
+          settings: initializationSettings);
 
       AndroidNotificationDetails androidNotificationDetails =
           AndroidNotificationDetails(
@@ -363,10 +364,10 @@ class ReFreezerLatest {
           NotificationDetails(android: androidNotificationDetails, iOS: null);
 
       await flutterLocalNotificationsPlugin.show(
-          0,
-          'New update available!'.i18n,
-          'Update to latest version in the settings.'.i18n,
-          notificationDetails);
+          id: 0,
+          title: 'New update available!'.i18n,
+          body: 'Update to latest version in the settings.'.i18n,
+          notificationDetails: notificationDetails);
     } catch (e) {
       Logger.root.severe('Error checking for updates', e);
     }

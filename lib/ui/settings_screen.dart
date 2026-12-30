@@ -1,18 +1,9 @@
 import 'dart:io';
 
-import 'package:clipboard/clipboard.dart';
-import 'package:country_currency_pickers/country.dart';
-import 'package:country_currency_pickers/country_picker_dialog.dart';
-import 'package:country_currency_pickers/utils/utils.dart';
-import 'package:disk_space_plus/disk_space_plus.dart';
-import 'package:external_path/external_path.dart';
-import 'package:filesize/filesize.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 //import 'package:flutter_file_dialog/flutter_file_dialog.dart';
-import 'package:flutter_material_color_picker/flutter_material_color_picker.dart';
-import 'package:fluttericon/font_awesome5_icons.dart';
-import 'package:fluttericon/web_symbols_icons.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
@@ -21,11 +12,11 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:refreezer/ui/log_screen.dart';
-import 'package:scrobblenaut/scrobblenaut.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../api/cache.dart';
 import '../api/deezer.dart';
+import '../api/lastfm.dart';
 import '../fonts/refreezer_icons.dart';
 import '../main.dart';
 import '../utils/env.dart';
@@ -38,7 +29,10 @@ import '../ui/elements.dart';
 import '../ui/error.dart';
 import '../ui/home_screen.dart';
 import '../ui/updater.dart';
+import 'widgets/color_dialog.dart';
+import 'widgets/country_dialog.dart';
 import '../utils/file_utils.dart';
+import '../utils/native.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -149,7 +143,6 @@ class AppearanceSettings extends StatefulWidget {
 }
 
 class _AppearanceSettingsState extends State<AppearanceSettings> {
-  ColorSwatch<dynamic> _swatch(int c) => ColorSwatch(c, {500: Color(c)});
 
   @override
   Widget build(BuildContext context) {
@@ -296,40 +289,25 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
               'Selected color'.i18n,
               style: TextStyle(color: settings.primaryColor),
             ),
-            onTap: () {
-              showDialog(
-                  context: context,
-                  builder: (context) {
-                    return AlertDialog(
-                      title: Text('Primary color'.i18n),
-                      content: SizedBox(
-                        height: 240,
-                        child: MaterialColorPicker(
-                          colors: [
-                            ...Colors.primaries,
-                            //Logo colors
-                            _swatch(0xffeca704),
-                            _swatch(0xffbe3266),
-                            _swatch(0xff4b2e7e),
-                            _swatch(0xff384697),
-                            _swatch(0xff0880b5),
-                            _swatch(0xff009a85),
-                            _swatch(0xff2ba766)
-                          ],
-                          allowShades: false,
-                          selectedColor: settings.primaryColor,
-                          onMainColorChange: (ColorSwatch? color) {
-                            setState(() {
-                              settings.primaryColor = color!;
-                            });
-                            settings.save();
-                            updateTheme();
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                    );
-                  });
+            onTap: () async {
+              final color = await showColorDialog(context,
+                  title: 'Primary color'.i18n,
+                  selected: settings.primaryColor,
+                  colors: const [
+                    ...Colors.primaries,
+                    //Logo colors
+                    Color(0xffeca704),
+                    Color(0xffbe3266),
+                    Color(0xff4b2e7e),
+                    Color(0xff384697),
+                    Color(0xff0880b5),
+                    Color(0xff009a85),
+                    Color(0xff2ba766),
+                  ]);
+              if (color == null) return;
+              setState(() => settings.primaryColor = color);
+              await settings.save();
+              updateTheme();
             },
           ),
           ListTile(
@@ -745,31 +723,12 @@ class _DeezerSettingsState extends State<DeezerSettings> {
             subtitle: Text('Country used in headers. Now'.i18n +
                 ': ${settings.deezerCountry}'),
             leading: const Icon(Icons.vpn_lock),
-            onTap: () {
-              showDialog(
-                  context: context,
-                  builder: (context) => CountryPickerDialog(
-                        title: Text('Select country'.i18n),
-                        titlePadding: const EdgeInsets.all(8.0),
-                        isSearchable: true,
-                        itemBuilder: (country) => Row(
-                          children: <Widget>[
-                            CountryPickerUtils.getDefaultFlagImage(country),
-                            const SizedBox(
-                              width: 8.0,
-                            ),
-                            Expanded(
-                                child: Text(
-                              '${country.name} (${country.isoCode})',
-                            ))
-                          ],
-                        ),
-                        onValuePicked: (Country country) {
-                          setState(() =>
-                              settings.deezerCountry = country.isoCode ?? 'us');
-                          settings.save();
-                        },
-                      ));
+            onTap: () async {
+              final country = await showCountryDialog(context,
+                  selected: settings.deezerCountry);
+              if (country == null) return;
+              setState(() => settings.deezerCountry = country);
+              await settings.save();
             },
           ),
           ListTile(
@@ -1169,7 +1128,7 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
               leading: const Icon(Icons.insert_drive_file)),
           ListTile(
             title: Text('Artist separator'.i18n),
-            leading: const Icon(WebSymbols.tag),
+            leading: const Icon(Icons.sell),
             trailing: SizedBox(
               width: 75.0,
               child: TextField(
@@ -1313,7 +1272,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 Text('Copy userToken/ARL Cookie for use in other apps.'.i18n),
             leading: const Icon(Icons.lock),
             onTap: () async {
-              await FlutterClipboard.copy(settings.arl ?? '');
+              await Clipboard.setData(ClipboardData(text: settings.arl ?? ''));
               await Fluttertoast.showToast(
                 msg: 'Copied'.i18n,
               );
@@ -1338,7 +1297,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             subtitle: Text((settings.lastFMUsername != null)
                 ? 'Log out'.i18n
                 : 'Login to enable scrobbling.'.i18n),
-            leading: const Icon(FontAwesome5.lastfm),
+            leading: const Icon(Icons.graphic_eq),
             onTap: () async {
               if (settings.lastFMUsername != null) {
                 //Log out
@@ -1479,7 +1438,7 @@ class _LastFMLoginState extends State<LastFMLogin> {
                   apiKey: Env.lastFmApiKey,
                   apiSecret: Env.lastFmApiSecret,
                   username: _username,
-                  password: _password);
+                  passwordHash: LastFM.hashPassword(_password));
             } catch (e) {
               Logger.root.severe('Error authorizing LastFM: $e');
               Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
@@ -1510,23 +1469,17 @@ class StorageInfo {
 }
 
 Future<List<StorageInfo>> getStorageInfo() async {
-  final externalDirectories =
-      await ExternalPath.getExternalStorageDirectories();
+  final externalDirectories = await Native.storageDirectories;
 
   List<StorageInfo> storageInfoList = [];
 
   if (externalDirectories.isNotEmpty) {
     for (var dir in externalDirectories) {
-      var availableMegaBytes =
-          (await DiskSpacePlus.getFreeDiskSpaceForPath(dir)) ?? 0.0;
-
       storageInfoList.add(
         StorageInfo(
           rootDir: dir,
           appFilesDir: dir,
-          availableBytes: availableMegaBytes > 0
-              ? (availableMegaBytes * 1000000).floor()
-              : 0,
+          availableBytes: await Native.freeSpace(dir),
         ),
       );
     }
@@ -1777,7 +1730,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           /*ListTile(
             title: Text('Telegram Channel'.i18n),
             subtitle: Text('To get latest releases'.i18n),
-            leading: const Icon(FontAwesome5.telegram, color: Color(0xFF27A2DF), size: 36.0),
+            leading: const Icon(Icons.send, color: Color(0xFF27A2DF), size: 36.0),
             onTap: () {
               launchUrlString('https://t.me/joinchat/Se4zLEBvjS1NCiY9');
             },
@@ -1785,7 +1738,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           ListTile(
             title: Text('Telegram Group'.i18n),
             subtitle: Text('Official chat'.i18n),
-            leading: const Icon(FontAwesome5.telegram, color: Colors.cyan, size: 36.0),
+            leading: const Icon(Icons.send, color: Colors.cyan, size: 36.0),
             onTap: () {
               launchUrlString('https://t.me/freezerandroid');
             },
@@ -1793,7 +1746,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           ListTile(
             title: Text('Discord'.i18n),
             subtitle: Text('Official Discord server'.i18n),
-            leading: const Icon(FontAwesome5.discord, color: Color(0xff7289da), size: 36.0),
+            leading: const Icon(Icons.forum, color: Color(0xff7289da), size: 36.0),
             onTap: () {
               launchUrlString('https://discord.gg/qwJpa3r4dQ');
             },
@@ -1822,7 +1775,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
                 'You should rather support your favorite artists, instead of this app!'
                     .i18n),
             leading:
-                const Icon(FontAwesome5.paypal, color: Colors.blue, size: 36.0),
+                const Icon(Icons.volunteer_activism, color: Colors.blue, size: 36.0),
             onTap: () {
               showDialog(
                   context: context,

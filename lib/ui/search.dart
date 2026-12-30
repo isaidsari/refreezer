@@ -1,9 +1,7 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fluttericon/font_awesome5_icons.dart';
-import 'package:fluttericon/typicons_icons.dart';
 import 'package:get_it/get_it.dart';
 
 import '../api/cache.dart';
@@ -282,11 +280,11 @@ class _SearchScreenState extends State<SearchScreen> {
 
             //"Browse" Cards
             if (_showCards) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
                 child: Text(
-                  'Quick access',
-                  style: TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
+                  'Quick access'.i18n,
+                  style: const TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
                 ),
               ),
               Row(
@@ -295,7 +293,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   SearchBrowseCard(
                     color: const Color(0xff11b192),
                     text: 'Flow'.i18n,
-                    icon: const Icon(Typicons.waves),
+                    icon: const Icon(Icons.waves),
                     onTap: () async {
                       // No channel for Flow...
                       await GetIt.I<AudioPlayerHandler>()
@@ -305,7 +303,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   SearchBrowseCard(
                     color: const Color(0xff7c42bb),
                     text: 'Shows'.i18n,
-                    icon: const Icon(FontAwesome5.podcast),
+                    icon: const Icon(Icons.podcasts),
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (context) => Scaffold(
                         appBar: FreezerAppBar('Shows'.i18n),
@@ -323,7 +321,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 children: [
                   SearchBrowseCard(
                     color: const Color(0xffff555d),
-                    icon: const Icon(FontAwesome5.chart_line),
+                    icon: const Icon(Icons.trending_up),
                     text: 'Charts'.i18n,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (context) => Scaffold(

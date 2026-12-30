@@ -6,10 +6,9 @@ android/key.properties
 
 android/local.properties
 
-scrobblenaut/.idea
-scrobblenaut/.dart_tool
 
 .gradle/
+.kotlin/
 android/.gradle
 android/.idea
 
@@ -52,7 +51,6 @@ android/app/.cxx
 .pub/
 /build/
 coverage/
-pubspec.lock
 devtools_options.yaml
 
 # Web related

@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:filesize/filesize.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/download.dart';
 import '../translations.i18n.dart';
+import '../utils/file_utils.dart';
 import 'elements.dart';
 import 'cached_image.dart';
 

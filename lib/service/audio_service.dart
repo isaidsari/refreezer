@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:equalizer_flutter/equalizer_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -15,15 +14,16 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:refreezer/utils/env.dart';
 import 'package:rxdart/rxdart.dart';
-import 'package:scrobblenaut/scrobblenaut.dart';
 
 import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
+import '../api/lastfm.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
 import '../utils/mediaitem_converter.dart';
+import '../utils/native.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
   return await AudioService.init(
@@ -55,12 +55,12 @@ class AudioPlayerHandler extends BaseAudioHandler
   // for some reason, dart can decide not to respect the 'await' due to weird task sceduling ...
   final Completer<void> _playerInitializedCompleter = Completer<void>();
   late AudioPlayer _player;
+  // ignore: deprecated_member_use
   final _playlist = ConcatenatingAudioSource(children: []);
   // Prevent MediaItem change while shuffling or otherwise rearranging the queue by just_audio internals
   bool _rearranging = false;
 
-  Scrobblenaut? _scrobblenaut;
-  bool _scrobblenautReady = false;
+  LastFM? _lastFM;
   // Last logged track id
   String? _loggedTrackId;
 
@@ -88,7 +88,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player.sequenceStateStream
         .map((state) {
           try {
-            return state?.effectiveSequence
+            return state.effectiveSequence
                 .map((source) => source.tag as MediaItem)
                 .toList();
           } catch (e) {
@@ -194,7 +194,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
       //Open EQ
       if (!_equalizerOpen) {
-        EqualizerFlutter.open(session!);
+        Native.openEqualizer(session!);
         _equalizerOpen = true;
         return;
       }
@@ -202,9 +202,9 @@ class AudioPlayerHandler extends BaseAudioHandler
       //Change session id
       if (_prevAudioSession != _audioSession) {
         if (_prevAudioSession != null) {
-          EqualizerFlutter.removeAudioSessionId(_prevAudioSession!);
+          Native.setAudioSession(_prevAudioSession!, active: false);
         }
-        EqualizerFlutter.setAudioSessionId(_audioSession!);
+        Native.setAudioSession(_audioSession!, active: true);
       }
     });
 
@@ -255,7 +255,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       _player.seek(
         Duration.zero,
         index:
-            _player.shuffleModeEnabled ? _player.shuffleIndices![index] : index,
+            _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index,
       );
     } else {
       Logger.root.severe('playFromMediaId: MediaItem not found');
@@ -324,7 +324,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     if (_player.shuffleModeEnabled) {
       // Get the shuffled index of the media item
-      final shuffledIndex = _player.shuffleIndices!.indexOf(index);
+      final shuffledIndex = _player.shuffleIndices.indexOf(index);
       await _playlist.removeAt(shuffledIndex);
     } else {
       await _playlist.removeAt(index);
@@ -362,7 +362,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player.seek(
       Duration.zero,
       index:
-          _player.shuffleModeEnabled ? _player.shuffleIndices![index] : index,
+          _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index,
     );
   }
 
@@ -498,7 +498,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// Resolve the effective queue index taking into account shuffleMode.
   int _getQueueIndex(int currentIndex, {bool shuffleModeEnabled = false}) {
-    final effectiveIndices = _player.effectiveIndices ?? [];
+    final effectiveIndices = _player.effectiveIndices;
     final shuffleIndicesInv = List.filled(effectiveIndices.length, 0);
     for (var i = 0; i < effectiveIndices.length; i++) {
       shuffleIndicesInv[effectiveIndices[i]] = i;
@@ -680,14 +680,19 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (!_player.playing) return;
 
     // Scrobble to LastFM
-    if (_scrobblenautReady && !(_loggedTrackId == item.id)) {
+    if (_lastFM != null && _loggedTrackId != item.id) {
       Logger.root.info('scrobbling track ${item.id} to recently LastFM');
       _loggedTrackId = item.id;
-      await _scrobblenaut?.track.scrobble(
-        track: item.title,
-        artist: item.artist ?? '',
-        album: item.album,
-      );
+      try {
+        await _lastFM!.scrobble(
+          track: item.title,
+          artist: item.artist ?? '',
+          album: item.album,
+        );
+      } catch (e) {
+        //History below shouldn't depend on LastFM being reachable
+        Logger.root.warning('Error scrobbling to LastFM: $e');
+      }
     }
 
     if (cache.history.isNotEmpty && cache.history.last.id == item.id) return;
@@ -799,13 +804,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     String username = settings.lastFMUsername ?? '';
     String password = settings.lastFMPassword ?? '';
     try {
-      LastFM lastFM = await LastFM.authenticateWithPasswordHash(
+      _lastFM = await LastFM.authenticate(
           apiKey: Env.lastFmApiKey,
           apiSecret: Env.lastFmApiSecret,
           username: username,
           passwordHash: password);
-      _scrobblenaut = Scrobblenaut(lastFM: lastFM);
-      _scrobblenautReady = true;
     } catch (e) {
       Logger.root.severe('Error authorizing LastFM: $e');
       Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
@@ -813,8 +816,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> disableLastFM() async {
-    _scrobblenaut = null;
-    _scrobblenautReady = false;
+    _lastFM = null;
   }
 
   Future toggleShuffle() async {

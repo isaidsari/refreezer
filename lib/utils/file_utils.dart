@@ -63,3 +63,15 @@ class FileUtils {
     return permissionGranted;
   }
 }
+
+/// 1536 => 1.50 KB
+String filesize(num? bytes, [int decimals = 2]) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  double size = (bytes ?? 0).toDouble();
+  int unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return '${unit == 0 ? size.toStringAsFixed(0) : size.toStringAsFixed(decimals)} ${units[unit]}';
+}

@@ -4,15 +4,13 @@ import 'dart:ui';
 
 import 'package:async/async.dart';
 import 'package:audio_service/audio_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:marquee/marquee.dart';
-import 'package:palette_generator/palette_generator.dart';
 import 'package:refreezer/utils/navigator_keys.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -34,6 +32,7 @@ import 'player_bar.dart';
 import 'router.dart';
 import 'settings_screen.dart';
 import 'tiles.dart';
+import 'theme/cover_palette.dart';
 
 //So can be updated when going back from lyrics
 late Function updateColor;
@@ -69,31 +68,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
     }
 
-    //Run in isolate
-    PaletteGenerator palette = await PaletteGenerator.fromImageProvider(
-        CachedNetworkImageProvider(
-            audioHandler.mediaItem.value?.extras?['thumb'] ??
-                audioHandler.mediaItem.value?.artUri));
+    CoverPalette palette = await imagesDatabase.getPalette(
+        audioHandler.mediaItem.value?.extras?['thumb'] ??
+            audioHandler.mediaItem.value?.artUri.toString());
 
     //Update notification
     if (settings.blurPlayerBackground) {
       SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-          statusBarColor: palette.dominantColor!.color.withOpacity(0.25),
+          statusBarColor: palette.dominant.withOpacity(0.25),
           systemNavigationBarColor: Color.alphaBlend(
-              palette.dominantColor!.color.withOpacity(0.25),
+              palette.dominant.withOpacity(0.25),
               scaffoldBackgroundColor)));
     }
 
     //Color gradient
     if (!settings.blurPlayerBackground) {
       SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-        statusBarColor: palette.dominantColor!.color.withOpacity(0.7),
+        statusBarColor: palette.dominant.withOpacity(0.7),
       ));
       setState(() => _bgGradient = LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                palette.dominantColor!.color.withOpacity(0.7),
+                palette.dominant.withOpacity(0.7),
                 const Color.fromARGB(0, 0, 0, 0)
               ],
               stops: const [

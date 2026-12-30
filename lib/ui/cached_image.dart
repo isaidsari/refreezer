@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
-import 'package:palette_generator/palette_generator.dart';
+import 'package:material_ui/material_ui.dart';
+import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:photo_view/photo_view.dart';
 import '../translations.i18n.dart';
+import 'theme/cover_palette.dart';
+import 'widgets/image_viewer.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
@@ -15,18 +16,22 @@ class ImagesDatabase {
     CachedNetworkImageProvider(url);
   }
 
-  Future<PaletteGenerator> getPaletteGenerator(String url) {
-    return PaletteGenerator.fromImageProvider(CachedNetworkImageProvider(url));
+  final Map<String, Future<CoverPalette>> _palettes = {};
+
+  Future<CoverPalette> getPalette(String url) {
+    return _palettes.putIfAbsent(url, () async {
+      try {
+        return await CoverPalette.fromProvider(CachedNetworkImageProvider(url));
+      } catch (_) {
+        _palettes.remove(url);
+        rethrow;
+      }
+    });
   }
 
   Future<Color> getPrimaryColor(String url) async {
-    PaletteGenerator paletteGenerator = await getPaletteGenerator(url);
-    return paletteGenerator.colors.first;
-  }
-
-  Future<bool> isDark(String url) async {
-    PaletteGenerator paletteGenerator = await getPaletteGenerator(url);
-    return paletteGenerator.colors.first.computeLuminance() > 0.5 ? false : true;
+    CoverPalette palette = await getPalette(url);
+    return palette.accent ?? palette.dominant;
   }
 }
 
@@ -110,7 +115,7 @@ class _CachedImageState extends State<CachedImage> {
   }
 }
 
-class ZoomableImage extends StatefulWidget {
+class ZoomableImage extends StatelessWidget {
   final String url;
   final bool rounded;
   final double? width;
@@ -118,53 +123,17 @@ class ZoomableImage extends StatefulWidget {
   const ZoomableImage({super.key, required this.url, this.rounded = false, this.width});
 
   @override
-  _ZoomableImageState createState() => _ZoomableImageState();
-}
-
-class _ZoomableImageState extends State<ZoomableImage> {
-  BuildContext? ctx;
-  PhotoViewController? controller;
-  bool photoViewOpened = false;
-
-  @override
-  void initState() {
-    super.initState();
-    controller = PhotoViewController()..outputStateStream.listen(listener);
-  }
-
-  // Listener of PhotoView scale changes. Used for closing PhotoView by pinch-in
-  void listener(PhotoViewControllerValue value) {
-    if (value.scale! < 0.16 && photoViewOpened) {
-      Navigator.pop(ctx!);
-      photoViewOpened = false; // to avoid multiple pop() when picture are being scaled out too slowly
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    ctx = context;
     return TextButton(
         child: Semantics(
           label: 'Album art'.i18n,
           child: CachedImage(
-            url: widget.url,
-            rounded: widget.rounded,
-            width: widget.width,
+            url: url,
+            rounded: rounded,
+            width: width,
             fullThumb: true,
           ),
         ),
-        onPressed: () {
-          Navigator.of(context).push(PageRouteBuilder(
-              opaque: false, // transparent background
-              pageBuilder: (context, a, b) {
-                photoViewOpened = true;
-                return PhotoView(
-                    imageProvider: CachedNetworkImageProvider(widget.url),
-                    maxScale: 8.0,
-                    minScale: 0.2,
-                    controller: controller,
-                    backgroundDecoration: const BoxDecoration(color: Color.fromARGB(0x90, 0, 0, 0)));
-              }));
-        });
+        onPressed: () => ImageViewer.open(context, url));
   }
 }

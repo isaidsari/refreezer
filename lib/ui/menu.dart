@@ -1,9 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:numberpicker/numberpicker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -16,6 +15,7 @@ import '../utils/navigator_keys.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../ui/cached_image.dart';
+import 'widgets/wheel_picker.dart';
 import '../ui/details_screens.dart';
 import '../ui/error.dart';
 
@@ -521,7 +521,7 @@ class MenuSheet {
         title: Text('Share show'.i18n),
         leading: const Icon(Icons.share),
         onTap: () async {
-          Share.share('https://deezer.com/show/$id');
+          SharePlus.instance.share(ShareParams(text: 'https://deezer.com/show/$id'));
         },
       );
 
@@ -555,7 +555,7 @@ class MenuSheet {
         title: Text('Share'.i18n),
         leading: const Icon(Icons.share),
         onTap: () async {
-          Share.share('https://deezer.com/$type/$id');
+          SharePlus.instance.share(ShareParams(text: 'https://deezer.com/$type/$id'));
         },
       );
 
@@ -622,15 +622,15 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Hours:'.i18n),
-                  NumberPicker(value: hours, minValue: 0, maxValue: 69, onChanged: (v) => setState(() => hours = v)),
+                  WheelPicker(value: hours, min: 0, max: 69, onChanged: (v) => setState(() => hours = v)),
                 ],
               ),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Minutes:'.i18n),
-                  NumberPicker(
-                      value: minutes, minValue: 0, maxValue: 60, onChanged: (v) => setState(() => minutes = v)),
+                  WheelPicker(
+                      value: minutes, min: 0, max: 60, onChanged: (v) => setState(() => minutes = v)),
                 ],
               ),
             ],

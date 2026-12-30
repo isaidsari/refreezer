@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:fluttericon/octicons_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
 import '../api/deezer.dart';
@@ -94,7 +93,7 @@ class _TrackTileState extends State<TrackTile> {
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 2.0),
               child: Icon(
-                Octicons.primitive_dot,
+                Icons.circle,
                 color: Colors.green,
                 size: 12.0,
               ),

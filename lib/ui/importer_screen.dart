@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:logging/logging.dart';
 import 'package:spotify/spotify.dart' as spotify;
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -511,7 +512,7 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
   bool _urlLoading = false;
   spotify.Playlist? _urlPlaylist;
   bool _playlistsLoading = true;
-  late List<spotify.PlaylistSimple> _playlists;
+  List<spotify.PlaylistSimple> _playlists = [];
 
   @override
   void initState() {
@@ -521,10 +522,13 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
 
   //Load playlists
   Future _loadPlaylists() async {
-    var pages =
-        widget.spotify.spotify.users.playlists(widget.spotify.me.id ?? '');
-    _playlists = List.from(await pages.all());
-    setState(() => _playlistsLoading = false);
+    try {
+      _playlists =
+          List.from(await widget.spotify.spotify.me.playlists.saved().all());
+    } catch (e, st) {
+      Logger.root.severe('Error loading Spotify playlists', e, st);
+    }
+    if (mounted) setState(() => _playlistsLoading = false);
   }
 
   Future _loadUrl() async {
@@ -569,13 +573,16 @@ class _SpotifyImporterV2MainState extends State<SpotifyImporterV2Main> {
 
     try {
       //Fetch entire playlist
-      var pages = widget.spotify.spotify.playlists.getTracksByPlaylistId(id);
-      var all = await pages.all();
+      var pages = widget.spotify.spotify.playlists.getPlaylistTracks(id);
+      var all = (await pages.all())
+          .map((t) => t.track)
+          .whereType<spotify.Track>()
+          .where((t) => t.name != null);
       //Map to importer track
       List<ImporterTrack> tracks = all
           .map((t) => ImporterTrack(
-              t.name!, t.artists!.map((a) => a.name!).toList(),
-              isrc: t.externalIds!.isrc))
+              t.name!, (t.artists ?? []).map((a) => a.name ?? '').toList(),
+              isrc: t.externalIds?.isrc))
           .toList();
       await importer.start(title, description, tracks);
       //Route

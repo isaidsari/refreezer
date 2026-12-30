@@ -1,15 +1,12 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:custom_navigator/custom_navigator.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 import 'package:logging/logging.dart';
-import 'package:move_to_background/move_to_background.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:quick_actions/quick_actions.dart';
 import 'package:refreezer/ui/restartable.dart';
@@ -30,6 +27,7 @@ import 'ui/player_bar.dart';
 import 'ui/updater.dart';
 import 'ui/search.dart';
 import 'utils/logging.dart';
+import 'utils/native.dart';
 import 'utils/navigator_keys.dart';
 
 late Function updateTheme;
@@ -104,11 +102,7 @@ class _ReFreezerAppState extends State<ReFreezerApp> {
             const ActivateIntent(), // DPAD center key, for remote controls
       },
       theme: settings.themeData,
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: supportedLocales,
       home: PopScope(
         canPop: false, // Prevent full app exit
@@ -121,7 +115,7 @@ class _ReFreezerAppState extends State<ReFreezerApp> {
           }
 
           // When on a root screen of the custom navigator, move app to background with back button
-          await MoveToBackground.moveTaskToBack();
+          await Native.moveToBack();
           return;
         },
         child: I18n(
@@ -471,14 +465,18 @@ class _MainScreenState extends State<MainScreen>
                         )
                       ],
                     )),
-                body: CustomNavigator(
-                    navigatorKey: customNavigatorKey,
-                    home: Focus(
-                        focusNode: screenFocusNode,
-                        skipTraversal: true,
-                        canRequestFocus: false,
-                        child: _screens[_selected]),
-                    pageRoute: PageRoutes.materialPageRoute),
+                body: Navigator(
+                    key: customNavigatorKey,
+                    onDidRemovePage: (_) {},
+                    pages: [
+                      MaterialPage(
+                          key: const ValueKey('root'),
+                          child: Focus(
+                              focusNode: screenFocusNode,
+                              skipTraversal: true,
+                              canRequestFocus: false,
+                              child: _screens[_selected]))
+                    ]),
               ));
         } else {
           // While audio_service is initializing

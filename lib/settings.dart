@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:external_path/external_path.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:json_annotation/json_annotation.dart';
@@ -17,6 +16,7 @@ import 'main.dart';
 import 'service/audio_service.dart';
 import 'ui/cached_image.dart';
 import 'utils/app_icon_changer.dart';
+import 'utils/native.dart';
 
 part 'settings.g.dart';
 
@@ -121,8 +121,8 @@ class Settings {
   @JsonKey(toJson: _colorToJson, fromJson: _colorFromJson)
   Color primaryColor = Colors.blue;
 
-  static _colorToJson(Color c) => c.value;
-  static _colorFromJson(int? v) => v == null ? Colors.blue : Color(v);
+  static int _colorToJson(Color c) => c.toARGB32();
+  static Color _colorFromJson(int? v) => v == null ? Colors.blue : Color(v);
 
   @JsonKey(defaultValue: false)
   bool useArtColor = false;
@@ -231,8 +231,7 @@ class Settings {
     }
     Settings s = Settings.fromJson({});
     //Set default path, because async
-    s.downloadPath = (await ExternalPath.getExternalStoragePublicDirectory(
-        ExternalPath.DIRECTORY_MUSIC));
+    s.downloadPath = await Native.musicDirectory;
     s.save();
     return s;
   }
@@ -357,7 +356,7 @@ class Settings {
               }),
             ),
             bottomAppBarTheme:
-                const BottomAppBarTheme(color: Color(0xfff5f5f5))),
+                const BottomAppBarThemeData(color: Color(0xfff5f5f5))),
         Themes.Dark: ThemeData(
             useMaterial3: false,
             brightness: Brightness.dark,
@@ -416,7 +415,7 @@ class Settings {
               }),
             ),
             bottomAppBarTheme:
-                const BottomAppBarTheme(color: Color(0xff424242))),
+                const BottomAppBarThemeData(color: Color(0xff424242))),
         Themes.Deezer: ThemeData(
             useMaterial3: false,
             brightness: Brightness.dark,
@@ -480,7 +479,7 @@ class Settings {
                 return null;
               }),
             ),
-            bottomAppBarTheme: const BottomAppBarTheme(color: deezerBottom), dialogTheme: DialogThemeData(backgroundColor: deezerBottom)),
+            bottomAppBarTheme: const BottomAppBarThemeData(color: deezerBottom), dialogTheme: DialogThemeData(backgroundColor: deezerBottom)),
         Themes.Black: ThemeData(
             useMaterial3: false,
             brightness: Brightness.dark,
@@ -544,7 +543,7 @@ class Settings {
                 return null;
               }),
             ),
-            bottomAppBarTheme: const BottomAppBarTheme(color: Colors.black), dialogTheme: DialogThemeData(backgroundColor: Colors.black))
+            bottomAppBarTheme: const BottomAppBarThemeData(color: Colors.black), dialogTheme: DialogThemeData(backgroundColor: Colors.black))
       };
 
   Future<String> getPath() async =>

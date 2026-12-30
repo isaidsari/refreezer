@@ -70,6 +70,9 @@ public class MainActivity extends AudioServiceActivity {
         changeIconPlugin.initWith(flutterEngine.getDartExecutor().getBinaryMessenger());
         changeIconPlugin.tryFixLauncherIconIfNeeded();
 
+        //Small system features (storage paths, equalizer, ...)
+        new SystemChannel(this).initWith(flutterEngine.getDartExecutor().getBinaryMessenger());
+
         //Flutter method channel
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), CHANNEL).setMethodCallHandler(((call, result) -> {
 

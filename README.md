@@ -4,8 +4,8 @@
 [![Release date](https://img.shields.io/github/release-date/DJDoubleD/ReFreezer)](../../releases/latest)
 [![Downloads Latest](https://img.shields.io/github/downloads/DJDoubleD/ReFreezer/latest/total?color=blue&label=downloads%20latest)](../../releases)
 [![Downloads Total](https://img.shields.io/github/downloads/DJDoubleD/ReFreezer/total?color=blue&label=downloads%20total)](../../releases)
-[![Flutter Version](https://shields.io/badge/Flutter-v3.32.2-darkgreen.svg)](https://docs.flutter.dev/tools/sdk)
-[![Dart Version](https://shields.io/badge/Dart-v3.8.1-darkgreen.svg)](https://dart.dev/get-dart)
+[![Flutter Version](https://shields.io/badge/Flutter-v3.50.4-darkgreen.svg)](https://docs.flutter.dev/tools/sdk)
+[![Dart Version](https://shields.io/badge/Dart-v3.14.4-darkgreen.svg)](https://dart.dev/get-dart)
 [![Crowdin](https://badges.crowdin.net/refreezer/localized.svg)](https://crowdin.com/project/refreezer)
 [![License](https://img.shields.io/github/license/DJDoubleD/ReFreezer?flat)](./LICENSE)
 
@@ -59,7 +59,7 @@ The entire codebase has been updated/rewritten to be compatible with the latest 
 - Updated lyrics screen to also support unsynced lyrics
 - Some minor UI changes to better accomadate horizontal/tablet view
 - Updated entire codebase to fully support latest flutter & dart SDK versions
-- Updated to gradle version 8.5.1
+- Updated to Gradle 9.5, Android Gradle Plugin 9.3 and Kotlin 2.4 (compile SDK 37, target SDK 36, Android 7.0 and up)
 - Removed included c libraries (openssl & opencrypto) and replaced them with custom native java implementation
 - Replaced the included decryptor-jni c library with a custom native java implementation
 - Implemented null-safety
@@ -74,9 +74,7 @@ Install the latest flutter SDK: <https://flutter.dev/docs/get-started/install>
 Download source:
 
 ```powershell
-git clone https://github.com/DJDoubleD/ReFreezer
-git submodule init
-git submodule update
+git clone https://github.com/isaidsari/refreezer
 ```
 
 Create a `.env` file in the `lib` folder of the project and add the following content:
@@ -93,17 +91,16 @@ lastFmApiSecret = 'Your_LastFM_API_Secret'
 
 Build generated files:
 
-Use following script to (re)build generated classes in submodules and main project:
+Use following script to (re)build the generated classes:
 
 ```powershell
 .\run_build_runner.ps1
 ```
 
-or run these commands manually in the relevant submodules to (re)build the generated files:
+or run these commands manually:
 
 ```powershell
 flutter pub get
-dart run build_runner clean
 dart run build_runner build --delete-conflicting-outputs
 ```
 

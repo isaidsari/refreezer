@@ -1,5 +1,5 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
@@ -66,7 +66,7 @@ class _PlayerBarState extends State<PlayerBar> {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Container(
+                Material(
                   // For Android TV: indicate focus by grey
                   color: focusNode.hasFocus ? Colors.black26 : Theme.of(context).bottomAppBarTheme.color,
                   child: ListTile(
