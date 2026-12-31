@@ -1,6 +1,5 @@
 package r.r.refreezer;
 
-import android.content.pm.PackageManager;
 import android.util.Log;
 
 import java.io.BufferedInputStream;
@@ -12,14 +11,17 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.net.URL;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 import javax.net.ssl.HttpsURLConnection;
 import fi.iki.elonen.NanoHTTPD;
 
 public class StreamServer {
 
-    public HashMap<String, StreamInfo> streams = new HashMap<>();
+    public final Map<String, StreamInfo> streams = new ConcurrentHashMap<>();
 
     private WebServer server;
     private final String offlinePath;
@@ -27,14 +29,28 @@ public class StreamServer {
     //Shared log & API
     private final DownloadLog logger;
     private final Deezer deezer;
-    private boolean authorized = false;
+    //False on mobile data, asked whenever a track starts
+    private final BooleanSupplier unmetered;
+    //Address each track plays from. Seeking continues in the same file, without asking Deezer again
+    private final Map<String, Source> sources = new ConcurrentHashMap<>();
 
-    StreamServer(String arl, String offlinePath) {
+    private static class Source {
+        final String url;
+        final Deezer.QualityInfo info;
+
+        Source(String url, Deezer.QualityInfo info) {
+            this.url = url;
+            this.info = info;
+        }
+    }
+
+    StreamServer(String arl, String offlinePath, BooleanSupplier unmetered) {
         //Initialize shared variables
         logger = new DownloadLog();
         deezer = new Deezer();
         deezer.init(logger, arl);
         this.offlinePath = offlinePath;
+        this.unmetered = unmetered;
     }
 
     //Create server
@@ -157,15 +173,20 @@ public class StreamServer {
                     new InputStream() {
                         @Override
                         public int read() throws IOException {
-                            return 0;
+                            return randomAccessFile.read();
                         }
                         //Pass thru
                         @Override
                         public int read(byte[] b, int off, int len) throws IOException {
                             return randomAccessFile.read(b, off, len);
                         }
+
+                        @Override
+                        public void close() throws IOException {
+                            randomAccessFile.close();
+                        }
                     },
-                    ((end == -1) ? size : end) - startBytes
+                    ((end == -1) ? size : end + 1) - startBytes
             );
             //Ranged header
             if (isRanged) {
@@ -182,51 +203,40 @@ public class StreamServer {
         }
 
         private Response deezerStream(IHTTPSession session, int startBytes, int end, boolean isRanged) {
-            // Authorize
-            if (!authorized) {
-                deezer.authorize();
-                authorized = true;
-            }
-
-            //Get QP into Quality Info
-            Deezer.QualityInfo qualityInfo = new Deezer.QualityInfo(
-                    Integer.parseInt(Objects.requireNonNull(session.getParameters().get("q")).get(0)),
-                    Objects.requireNonNull(session.getParameters().get("streamTrackId")).get(0),
-                    Objects.requireNonNull(session.getParameters().get("trackToken")).get(0),
-                    Objects.requireNonNull(session.getParameters().get("md5origin")).get(0),
-                    Objects.requireNonNull(session.getParameters().get("mv")).get(0),
-                    logger
-            );
-            //Fallback
-            String sURL;
+            String id = parameter(session, "id");
+            //Start of a track picks the quality for the connection there is now, the queue may have been
+            //loaded hours ago on Wi-Fi. The rest of the track has to come from the same file
+            Source source = startBytes == 0 ? null : sources.get(id);
+            boolean reused = source != null;
+            HttpsURLConnection connection = null;
             try {
-                sURL = qualityInfo.fallback(deezer);
-                if (sURL == null)
-                    throw new Exception("No more to fallback!");
+                if (source == null) source = findSource(session, null);
+                if (source != null) connection = open(source, startBytes, end);
+                if (reused && connection.getResponseCode() >= 400) {
+                    //The address has expired
+                    connection.disconnect();
+                    source = findSource(session, source.info);
+                    connection = source == null ? null : open(source, startBytes, end);
+                }
+                if (connection != null && connection.getResponseCode() >= 400) {
+                    logger.warn("Stream refused: HTTP " + connection.getResponseCode());
+                    connection.disconnect();
+                    connection = null;
+                }
             } catch (Exception e) {
-                return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Fallback failed!");
+                //The player asks again for the rest. The source stays, another quality can't go on in the middle
+                e.printStackTrace();
+                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Failed getting data!");
             }
+            if (connection == null)
+                return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Fallback failed!");
+            sources.put(id, source);
+            final Deezer.QualityInfo qualityInfo = source.info;
 
-            //Calculate Deezer offsets
-            int _deezerStart = startBytes;
-            if (qualityInfo.encrypted)
-                _deezerStart -= startBytes % 2048;
-            final int deezerStart = _deezerStart;
-            int dropBytes = startBytes % 2048;
+            final int deezerStart = deezerStart(source, startBytes);
+            int dropBytes = startBytes - deezerStart;
 
-            //Start download
             try {
-                URL url = new URL(sURL);
-                HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
-                //Set headers
-                connection.setConnectTimeout(10000);
-                connection.setRequestMethod("GET");
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.130 Safari/537.36");
-                connection.setRequestProperty("Accept-Language", "*");
-                connection.setRequestProperty("Accept", "*/*");
-                connection.setRequestProperty("Range", "bytes=" + Integer.toString(deezerStart) + "-" + ((end == -1) ? "" : Integer.toString(end)));
-                connection.connect();
-
                 Response outResponse;
                 // Encrypted response
                 if (qualityInfo.encrypted) {
@@ -300,7 +310,7 @@ public class StreamServer {
                 outResponse.addHeader("Accept-Ranges", "bytes");
 
                 //Save stream info, use original track id since this is used to communicate with Flutter UI
-                streams.put(Objects.requireNonNull(session.getParameters().get("id")).get(0), new StreamInfo(
+                streams.put(id, new StreamInfo(
                         ((qualityInfo.quality == 9) ? "FLAC" : "MP3"),
                         deezerStart + connection.getContentLength(),
                         "Stream"
@@ -311,6 +321,56 @@ public class StreamServer {
                 e.printStackTrace();
             }
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Failed getting data!");
+        }
+
+        private String parameter(IHTTPSession session, String name) {
+            return Objects.requireNonNull(session.getParameters().get(name)).get(0);
+        }
+
+        //Encrypted streams can only be read from the start of a 2048 bytes chunk
+        private int deezerStart(Source source, int startBytes) {
+            return source.info.encrypted ? startBytes - startBytes % 2048 : startBytes;
+        }
+
+        //Asks Deezer for the address, in the same quality as before if the track is already playing.
+        //null if Deezer doesn't have the track
+        private Source findSource(IHTTPSession session, Deezer.QualityInfo before) throws IOException {
+            //Does nothing when logged in already
+            deezer.authorize();
+            int quality;
+            if (before != null) {
+                quality = before.quality;
+            } else {
+                quality = Integer.parseInt(parameter(session, "q"));
+                if (session.getParameters().containsKey("mq") && !unmetered.getAsBoolean())
+                    quality = Integer.parseInt(parameter(session, "mq"));
+            }
+            Deezer.QualityInfo info = new Deezer.QualityInfo(
+                    quality,
+                    parameter(session, "streamTrackId"),
+                    parameter(session, "trackToken"),
+                    parameter(session, "md5origin"),
+                    parameter(session, "mv"),
+                    logger
+            );
+            String url = info.fallback(deezer);
+            if (url == null || (before != null && (before.quality != info.quality || !before.trackId.equals(info.trackId)))) return null;
+            return new Source(url, info);
+        }
+
+        private HttpsURLConnection open(Source source, int startBytes, int end) throws IOException {
+            HttpsURLConnection connection = (HttpsURLConnection) new URL(source.url).openConnection();
+            //Set headers
+            connection.setConnectTimeout(10000);
+            //Without a limit playback would hang forever when the connection dies silently
+            connection.setReadTimeout(30000);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.130 Safari/537.36");
+            connection.setRequestProperty("Accept-Language", "*");
+            connection.setRequestProperty("Accept", "*/*");
+            connection.setRequestProperty("Range", "bytes=" + deezerStart(source, startBytes) + "-" + ((end == -1) ? "" : Integer.toString(end)));
+            connection.connect();
+            return connection;
         }
     }
 }

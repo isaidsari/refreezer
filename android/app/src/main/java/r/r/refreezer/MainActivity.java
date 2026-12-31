@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,16 +27,8 @@ import androidx.annotation.Nullable;
 import com.ryanheise.audioservice.AudioServiceActivity;
 
 import java.lang.ref.WeakReference;
-import java.security.KeyManagementException;
-import java.security.NoSuchAlgorithmException;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.HashMap;
-
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.EventChannel;
@@ -198,7 +192,7 @@ public class MainActivity extends AudioServiceActivity {
                     //Get offline path
                     String offlinePath = getExternalFilesDir("offline").getAbsolutePath();
                     //Start server
-                    streamServer = new StreamServer(call.argument("arl"), offlinePath);
+                    streamServer = new StreamServer(call.argument("arl"), offlinePath, this::isUnmetered);
                     streamServer.start();
                 }
                 result.success(null);
@@ -271,27 +265,14 @@ public class MainActivity extends AudioServiceActivity {
             DownloadsDatabase dbHelper = new DownloadsDatabase(getApplicationContext());
             db = dbHelper.getWritableDatabase();
         }
+    }
 
-        //Trust all SSL Certs - Credits to Kilowatt36
-        TrustManager[] trustAllCerts = new TrustManager[]{
-                new X509TrustManager() {
-                    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-                        return null;
-                    }
-                    public void checkClientTrusted(X509Certificate[] certs, String authType) {
-                    }
-                    public void checkServerTrusted(X509Certificate[] certs, String authType) {
-                    }
-                }
-        };
-        SSLContext sc;
-        try {
-            sc = SSLContext.getInstance("SSL");
-            sc.init(null, trustAllCerts, new java.security.SecureRandom());
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-        } catch (NoSuchAlgorithmException | KeyManagementException e) {
-            Log.e(this.getLocalClassName(), e.getMessage());
-        }
+    //Wi-Fi or cable, tracks are played in the quality for Wi-Fi
+    private boolean isUnmetered() {
+        ConnectivityManager manager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        NetworkCapabilities network = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
+        return network != null && (network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || network.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
     }
 
     @Override

@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -22,6 +21,7 @@ import '../api/lastfm.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
+import '../utils/json_file.dart';
 import '../utils/mediaitem_converter.dart';
 import '../utils/native.dart';
 
@@ -548,8 +548,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
 
     //Due to current limitations of just_audio, quality fallback moved to DeezerDataSource in ExoPlayer
-    //This just returns fake url that contains metadata
-    int quality = await getStreamQuality();
+    //This just returns fake url that contains metadata. Which of the two qualities is used is decided when
+    //the track starts (StreamServer), the phone may have left Wi-Fi since the queue was loaded
+    int quality = settings.getQualityInt(settings.wifiQuality);
+    int mobileQuality = settings.getQualityInt(settings.mobileQuality);
 
     List? streamPlaybackDetails =
         jsonDecode(mediaItem.extras?['playbackDetails']);
@@ -565,18 +567,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     if ((streamPlaybackDetails ?? []).length < 3) return null;
     String url =
-        'http://localhost:36958/?q=$quality&id=${mediaItem.id}&streamTrackId=$streamItemId&trackToken=${streamPlaybackDetails?[2]}&mv=${streamPlaybackDetails?[1]}&md5origin=${streamPlaybackDetails?[0]}';
+        'http://localhost:36958/?q=$quality&mq=$mobileQuality&id=${mediaItem.id}&streamTrackId=$streamItemId&trackToken=${streamPlaybackDetails?[2]}&mv=${streamPlaybackDetails?[1]}&md5origin=${streamPlaybackDetails?[0]}';
     return url;
-  }
-
-  /// Get requested stream quality based on connection and settings.
-  Future<int> getStreamQuality() async {
-    int quality = settings.getQualityInt(settings.mobileQuality);
-    List<ConnectivityResult> conn = await Connectivity().checkConnectivity();
-    if (conn.contains(ConnectivityResult.wifi)) {
-      quality = settings.getQualityInt(settings.wifiQuality);
-    }
-    return quality;
   }
 
   /// Load new queue of MediaItems to just_audio & seek to given index & position
@@ -712,11 +704,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (_player.currentIndex == 0 && queue.value.isEmpty) return;
 
     String path = await _getQueueFilePath();
-    File f = File(path);
-    //Create if doesn't exist
-    if (!await File(path).exists()) {
-      f = await f.create();
-    }
     Map data = {
       'index': _player.currentIndex,
       'queue': queue.value
@@ -727,7 +714,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       'queueSource': (queueSource ?? QueueSource()).toJson(),
       'loopMode': LoopMode.values.indexOf(_player.loopMode)
     };
-    await f.writeAsString(jsonEncode(data));
+    await JsonFile.write(path, data);
   }
 
   //----------------------------------------------------------------------------------------------
