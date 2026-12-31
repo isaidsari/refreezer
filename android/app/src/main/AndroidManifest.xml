@@ -119,6 +119,15 @@
                     android:scheme="https"
                     android:host="www.deezer.page.link" />
             </intent-filter>
+            <!-- Share links since page.link is closing -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="link.deezer.com" />
+            </intent-filter>
             <!-- New short domain -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

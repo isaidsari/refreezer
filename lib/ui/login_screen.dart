@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +13,7 @@ import '../api/deezer_login.dart';
 import '../api/definitions.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import '../utils/native.dart';
 import 'elements.dart';
 import 'home_screen.dart';
 import 'theme/look.dart';
@@ -319,6 +322,7 @@ class LoginBrowser extends StatefulWidget {
 
 class _LoginBrowserState extends State<LoginBrowser> {
   late final WebViewController _controller;
+  Timer? _cookieCheck;
   bool _done = false;
 
   @override
@@ -336,11 +340,30 @@ class _LoginBrowserState extends State<LoginBrowser> {
         ),
       )
       ..loadRequest(Uri.parse('https://deezer.com/login'));
+    //Deezer keeps the ARL in a cookie as soon as the login is done
+    _cookieCheck = Timer.periodic(const Duration(seconds: 1), (_) => _checkCookies());
+  }
+
+  @override
+  void dispose() {
+    _cookieCheck?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkCookies() async {
+    try {
+      final arl = arlFromCookies(await Native.webCookies('https://www.deezer.com/'));
+      if (arl != null && mounted) _finish(arl);
+    } catch (e) {
+      //The app link is still there as another way
+      Logger.root.warning('Unable to read login cookies: $e');
+      _cookieCheck?.cancel();
+    }
   }
 
   void _onPageStarted(String url) {
     if (_handleArl(url)) return;
-    //Logged in, ask Deezer to open its app: that link carries the ARL
+    //Logged in, ask Deezer to open its app: that link carries the ARL too
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.scheme.startsWith('http')) return;
     if (!uri.path.contains('/login') && !uri.path.contains('/register')) {
@@ -352,14 +375,19 @@ class _LoginBrowserState extends State<LoginBrowser> {
   bool _handleArl(String url) {
     final arl = arlFromAppLink(url);
     if (arl == null) return false;
-    if (_done) return true;
+    _finish(arl);
+    return true;
+  }
+
+  void _finish(String arl) {
+    if (_done) return;
     _done = true;
+    _cookieCheck?.cancel();
     settings.arl = arl;
     // Clear cookies for next login after logout
     WebViewCookieManager().clearCookies();
     Navigator.of(context).pop();
     widget.updateParent();
-    return true;
   }
 
   @override
@@ -371,16 +399,29 @@ class _LoginBrowserState extends State<LoginBrowser> {
   }
 }
 
+/// ARL from the cookies of deezer.com, null if not logged in
+String? arlFromCookies(String? cookies) {
+  for (final cookie in (cookies ?? '').split(';')) {
+    final at = cookie.indexOf('=');
+    if (at < 0 || cookie.substring(0, at).trim() != 'arl') continue;
+    final value = cookie.substring(at + 1).trim();
+    //Deleted ones may stay behind empty
+    if (value.length > 20) return value;
+  }
+  return null;
+}
+
 /// ARL from the link Deezer opens its own app with, null for any other url
 String? arlFromAppLink(String url) {
-  if (!url.startsWith('intent://deezer.page.link') &&
-      !url.startsWith('intent://dzr.page.link')) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'intent' || !DeezerAPI.shareHosts.contains(uri.host)) {
     return null;
   }
   try {
-    //Actual url is in `link` query parameter
-    Uri linkUri = Uri.parse(Uri.parse(url).queryParameters['link']!);
-    return linkUri.queryParameters['arl'];
+    //Actual url is in `link` query parameter (`dest` in newer links)
+    final link = uri.queryParameters['link'] ?? uri.queryParameters['dest'];
+    if (link == null) return uri.queryParameters['arl'];
+    return Uri.parse(link).queryParameters['arl'];
   } catch (e) {
     Logger.root.severe('Error loading ARL from browser login: $e');
     return null;

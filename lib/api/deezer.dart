@@ -27,6 +27,21 @@ class DeezerAPI {
 
   Future? _authorizing;
 
+  //One client for all requests: it keeps the connections to Deezer open, a new one for every
+  //request costs three extra round trips
+  http.Client _client = http.Client();
+
+  //Without a limit a screen would load forever when the connection is dead
+  static const Duration timeout = Duration(seconds: 30);
+
+  //Connections from before the app was in the background may be dead without anyone noticing
+  void refreshConnections() {
+    final old = _client;
+    _client = http.Client();
+    //Requests still running on it may finish
+    Timer(timeout, old.close);
+  }
+
   //Get headers
   Map<String, String> get headers => {
         'User-Agent': DeezerAPI.userAgent,
@@ -59,7 +74,7 @@ class DeezerAPI {
       if (gatewayInput != null) 'gateway_input': gatewayInput
     });
     //Post
-    http.Response res = await http.post(uri, headers: headers, body: jsonEncode(params));
+    http.Response res = await _client.post(uri, headers: headers, body: jsonEncode(params)).timeout(timeout);
     dynamic body = jsonDecode(res.body);
     //Grab SID
     if (method == 'deezer.getUserData' && res.headers['set-cookie'] != null) {
@@ -80,7 +95,7 @@ class DeezerAPI {
   }
 
   Future<Map<dynamic, dynamic>> callPublicApi(String path) async {
-    http.Response res = await http.get(Uri.parse('https://api.deezer.com/' + path));
+    http.Response res = await _client.get(Uri.parse('https://api.deezer.com/' + path)).timeout(timeout);
     return jsonDecode(res.body);
   }
 
@@ -89,7 +104,7 @@ class DeezerAPI {
     //Uri uri = Uri.parse('https://auth.deezer.com/login/arl?jo=p&rto=c&i=c');
     Uri uri = Uri.https('auth.deezer.com', '/login/arl', {'jo': 'p', 'rto': 'c', 'i': 'c'});
     //Post
-    http.Response res = await http.post(uri, headers: headers);
+    http.Response res = await _client.post(uri, headers: headers).timeout(timeout);
     dynamic body = jsonDecode(res.body);
     //Grab jwt token
     if (body['jwt']?.isNotEmpty) {
@@ -111,7 +126,7 @@ class DeezerAPI {
     //Uri uri = Uri.parse('https://pipe.deezer.com/api');
     Uri uri = Uri.https('pipe.deezer.com', '/api/');
     //Post
-    http.Response res = await http.post(uri, headers: pipeApiHeaders, body: jsonEncode(params));
+    http.Response res = await _client.post(uri, headers: pipeApiHeaders, body: jsonEncode(params)).timeout(timeout);
     dynamic body = jsonDecode(res.body);
 
     return body;
@@ -158,12 +173,9 @@ class DeezerAPI {
       return DeezerLinkResponse(type: type, id: uri.pathSegments[uri.pathSegments.length - 1]);
     }
     //Share URL
-    if (uri.host == 'dzr.page.link' || uri.host == 'www.dzr.page.link') {
-      http.BaseRequest request = http.Request('HEAD', Uri.parse(url));
-      request.followRedirects = false;
-      http.StreamedResponse response = await request.send();
-      String newUrl = response.headers['location'] ?? '';
-      return parseLink(newUrl);
+    if (shareHosts.contains(uri.host)) {
+      final target = await resolveShareLink(uri, _client);
+      return target == null ? null : parseLink(target.toString());
     }
     //Spotify
     if (uri.host == 'open.spotify.com') {
@@ -183,6 +195,36 @@ class DeezerAPI {
       } catch (e) {
         Logger.root.severe('Error converting Spotify results: ' + e.toString());
       }
+    }
+    return null;
+  }
+
+  //Short links from the share button. link.deezer.com replaced the page.link ones,
+  //which stop working when Google closes the service on January 11, 2027
+  static const shareHosts = {
+    'link.deezer.com',
+    'deezer.page.link',
+    'www.deezer.page.link',
+    'dzr.page.link',
+    'www.dzr.page.link'
+  };
+
+  //Page on deezer.com a short link leads to, null if it doesn't lead there
+  static Future<Uri?> resolveShareLink(Uri uri, http.Client client) async {
+    for (int hop = 0; hop < 5; hop++) {
+      if (uri.host == 'www.deezer.com' || uri.host == 'deezer.com') return uri;
+      //Some carry the page in a parameter
+      for (final name in ['link', 'dest']) {
+        final inner = Uri.tryParse(uri.queryParameters[name] ?? '');
+        if (inner != null && (inner.host == 'www.deezer.com' || inner.host == 'deezer.com')) return inner;
+      }
+      if (!shareHosts.contains(uri.host)) return null;
+      final request = http.Request('HEAD', uri.replace(scheme: 'https'))..followRedirects = false;
+      final response = await client.send(request).timeout(timeout);
+      await response.stream.drain();
+      final location = response.headers['location'];
+      if (location == null) return null;
+      uri = uri.resolve(location);
     }
     return null;
   }

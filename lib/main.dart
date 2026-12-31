@@ -346,6 +346,7 @@ class _MainScreenState extends State<MainScreen>
         GetIt.I<AudioPlayerHandler>().dispose();
         downloadManager.stop();
       case AppLifecycleState.resumed:
+        deezerAPI.refreshConnections();
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:

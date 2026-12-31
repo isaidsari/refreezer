@@ -17,6 +17,10 @@ class Native {
   static Future<int> freeSpace([String? path]) async =>
       await _channel.invokeMethod<int>('freeSpace', {'path': path}) ?? 0;
 
+  /// Cookies the login page has set for [url], as in a Cookie header
+  static Future<String?> webCookies(String url) =>
+      _channel.invokeMethod<String>('webCookies', {'url': url});
+
   /// Same as pressing the home button
   static Future<void> moveToBack() => _channel.invokeMethod('moveToBack');
 

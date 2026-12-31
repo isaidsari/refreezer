@@ -54,6 +54,10 @@ public class SystemChannel implements MethodChannel.MethodCallHandler {
                     result.success(0L);
                 }
                 break;
+            case "webCookies":
+                String url = call.argument("url");
+                result.success(url == null ? null : android.webkit.CookieManager.getInstance().getCookie(url));
+                break;
             case "moveToBack":
                 activity.moveTaskToBack(true);
                 result.success(null);
