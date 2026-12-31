@@ -7,8 +7,9 @@ made-up Deezer server and measures it. Works with any version of the code, so tw
     ./run.sh .                # the files as they are now
     ./run.sh . mbit=100 rtt=30 tracks=12 threads=2 quality=flac
     ./run.sh . trouble=cut    # connections break in the middle
+    ./run.sh . play=1         # how fast tracks start and jump while streaming
 
-Needs a JDK (17 or newer). The first run downloads four small libraries from Maven Central.
+Needs a JDK (17 or newer). The first run downloads five small libraries from Maven Central.
 
 What it is made of:
 - `android/`: stand-ins for the few Android classes the service uses.

@@ -43,6 +43,7 @@ public class Bench {
         double rtt = Double.parseDouble(arg("rtt", "40"));
         double mbit = Double.parseDouble(arg("mbit", "50"));
         String trouble = arg("trouble", "");
+        if (args.containsKey("play")) Playback.run(flac, rtt, mbit);
 
         File root = new File(arg("dir", "/tmp/download-bench"));
         //keep=1 goes on with what an earlier run with halt=<ms> left behind, as if the app had been killed
