@@ -42,6 +42,16 @@ class DeezerAPI {
     Timer(timeout, old.close);
   }
 
+  Future<http.Response> _send(Future<http.Response> Function(http.Client client) request) async {
+    try {
+      return await request(_client).timeout(timeout);
+    } on http.ClientException catch (e) {
+      //The server closed the waiting connection just as it was used again
+      if (!e.message.contains('before full header')) rethrow;
+      return await request(_client).timeout(timeout);
+    }
+  }
+
   //Get headers
   Map<String, String> get headers => {
         'User-Agent': DeezerAPI.userAgent,
@@ -74,7 +84,7 @@ class DeezerAPI {
       if (gatewayInput != null) 'gateway_input': gatewayInput
     });
     //Post
-    http.Response res = await _client.post(uri, headers: headers, body: jsonEncode(params)).timeout(timeout);
+    http.Response res = await _send((c) => c.post(uri, headers: headers, body: jsonEncode(params)));
     dynamic body = jsonDecode(res.body);
     //Grab SID
     if (method == 'deezer.getUserData' && res.headers['set-cookie'] != null) {
@@ -95,7 +105,7 @@ class DeezerAPI {
   }
 
   Future<Map<dynamic, dynamic>> callPublicApi(String path) async {
-    http.Response res = await _client.get(Uri.parse('https://api.deezer.com/' + path)).timeout(timeout);
+    http.Response res = await _send((c) => c.get(Uri.parse('https://api.deezer.com/' + path)));
     return jsonDecode(res.body);
   }
 
@@ -104,7 +114,7 @@ class DeezerAPI {
     //Uri uri = Uri.parse('https://auth.deezer.com/login/arl?jo=p&rto=c&i=c');
     Uri uri = Uri.https('auth.deezer.com', '/login/arl', {'jo': 'p', 'rto': 'c', 'i': 'c'});
     //Post
-    http.Response res = await _client.post(uri, headers: headers).timeout(timeout);
+    http.Response res = await _send((c) => c.post(uri, headers: headers));
     dynamic body = jsonDecode(res.body);
     //Grab jwt token
     if (body['jwt']?.isNotEmpty) {
@@ -126,7 +136,7 @@ class DeezerAPI {
     //Uri uri = Uri.parse('https://pipe.deezer.com/api');
     Uri uri = Uri.https('pipe.deezer.com', '/api/');
     //Post
-    http.Response res = await _client.post(uri, headers: pipeApiHeaders, body: jsonEncode(params)).timeout(timeout);
+    http.Response res = await _send((c) => c.post(uri, headers: pipeApiHeaders, body: jsonEncode(params)));
     dynamic body = jsonDecode(res.body);
 
     return body;
