@@ -103,6 +103,13 @@ public final class SaveFiles {
         }
     }
 
+    //Returns once the file's data is really on the storage
+    static void sync(File file) throws IOException {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "rw")) {
+            raf.getFD().sync();
+        }
+    }
+
     static byte[] readAll(File file) throws IOException {
         try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
             byte[] data = new byte[(int) raf.length()];

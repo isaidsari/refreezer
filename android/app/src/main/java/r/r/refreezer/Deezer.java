@@ -16,17 +16,18 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Scanner;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
@@ -40,10 +41,10 @@ public class Deezer {
 
     static String USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.130 Safari/537.36";
     DownloadLog logger;
-    String token;
-    String arl;
-    String sid;
-    String licenseToken;
+    volatile String token;
+    volatile String arl;
+    volatile String sid;
+    volatile String licenseToken;
     String contentLanguage = "en";
     volatile boolean authorized = false;
     volatile boolean authorizing = false;
@@ -89,10 +90,24 @@ public class Deezer {
         sid = null;
     }
 
+    //New session after a request with expiredToken was refused. Several downloads notice an expired
+    //token at the same time, only the first one may throw it away
+    private synchronized void renewSession(String expiredToken) {
+        if (expiredToken == null || expiredToken.equals(token)) invalidateSession();
+        authorize();
+    }
+
+    //Token and session id only work together, both are read at once
+    private synchronized String[] session() {
+        return new String[]{token, sid};
+    }
+
+    private String cookie(String sid) {
+        return "arl=" + arl + (sid == null ? "" : "; sid=" + sid);
+    }
+
     //Make POST request
     private String POST(String _url, String data,  Map<String, String> additionalHeaders) {
-        String result = null;
-
         try {
             URL url = new URL(_url);
             HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
@@ -114,92 +129,118 @@ public class Deezer {
 
             //Write body
             if (data != null) {
-                try (DataOutputStream wr = new DataOutputStream(connection.getOutputStream())) {
-                    wr.writeBytes(data);
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(data.getBytes(StandardCharsets.UTF_8));
                 }
             }
 
             //Get response
-            try (Scanner scanner = new Scanner(connection.getInputStream())) {
-                StringBuilder output = new StringBuilder();
-                while (scanner.hasNext()) {
-                    output.append(scanner.nextLine());
-                }
-                result = output.toString();
-            }
+            return readText(connection);
         } catch (Exception e) {
             e.printStackTrace();
             logger.error("Error posting Deezer request: " + e);
+            return null;
         }
+    }
 
-        return result;
+    //Whole response as text, IOException if it breaks off in the middle
+    private static String readText(HttpURLConnection connection) throws IOException {
+        try (InputStream in = connection.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(16 * 1024);
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            return out.toString("UTF-8");
+        }
     }
 
     public JSONObject callGWAPI(String method, String body) throws Exception {
+        boolean login = method.equals("deezer.getUserData");
         //Get token
-        if (token == null) {
-            token = "null";
-            callGWAPI("deezer.getUserData", "{}");
-        }
+        if (!login && token == null) authorize();
 
-        // Construct cookie header
-        Map<String, String> cookies = new HashMap<>();
-        cookies.put("Cookie", "arl=" + arl + (sid == null ? "" : "; sid=" + sid));
-
-        String data = POST(
-                "https://www.deezer.com/ajax/gw-light.php?method=" + method + "&input=3&api_version=1.0&api_token=" + token,
-                body,
-                cookies
-        );
-        if (data == null)
-            throw new java.io.IOException("No response from Deezer (" + method + ")");
-
-        //Parse JSON
-        JSONObject out = new JSONObject(data);
+        String[] session = session();
+        JSONObject out = postGWAPI(method, body, session);
 
         //API token expired (long running downloads), get a new session and retry once
         JSONObject error = out.optJSONObject("error");
-        if (error != null && error.has("VALID_TOKEN_REQUIRED") && !method.equals("deezer.getUserData")) {
+        if (error != null && error.has("VALID_TOKEN_REQUIRED") && !login) {
             logger.warn("Deezer API token expired, refreshing session");
-            invalidateSession();
-            authorize();
-            cookies.put("Cookie", "arl=" + arl + (sid == null ? "" : "; sid=" + sid));
-            data = POST(
-                    "https://www.deezer.com/ajax/gw-light.php?method=" + method + "&input=3&api_version=1.0&api_token=" + token,
-                    body,
-                    cookies
-            );
-            if (data == null)
-                throw new java.io.IOException("No response from Deezer (" + method + ")");
-            out = new JSONObject(data);
+            renewSession(session[0]);
+            out = postGWAPI(method, body, session());
         }
 
         //Save token
-        if ((token == null || token.equals("null")) && method.equals("deezer.getUserData")) {
-            token = out.getJSONObject("results").getString("checkForm");
-            sid = out.getJSONObject("results").getString("SESSION_ID");
+        if (login) {
+            synchronized (this) {
+                if (token == null || token.equals("null")) {
+                    token = out.getJSONObject("results").getString("checkForm");
+                    sid = out.getJSONObject("results").getString("SESSION_ID");
 
-            // Get User license code
-            try {
-                JSONObject userData = out.getJSONObject("results").getJSONObject("USER");
-                licenseToken = userData.getJSONObject("OPTIONS").getString("license_token");
-            } catch (JSONException e) {
-                e.printStackTrace();
-                logger.warn("Error getting user License Token - FLAC not available! " + e);
+                    // Get User license code
+                    try {
+                        JSONObject userData = out.getJSONObject("results").getJSONObject("USER");
+                        licenseToken = userData.getJSONObject("OPTIONS").getString("license_token");
+                    } catch (JSONException e) {
+                        e.printStackTrace();
+                        logger.warn("Error getting user License Token - FLAC not available! " + e);
+                    }
+                }
             }
         }
 
         return out;
     }
 
+    private JSONObject postGWAPI(String method, String body, String[] session) throws Exception {
+        Map<String, String> cookies = new HashMap<>();
+        cookies.put("Cookie", cookie(session[1]));
+        String data = POST(
+                "https://www.deezer.com/ajax/gw-light.php?method=" + method + "&input=3&api_version=1.0&api_token=" + session[0],
+                body,
+                cookies
+        );
+        if (data == null)
+            throw new IOException("No response from Deezer (" + method + ")");
+        return new JSONObject(data);
+    }
+
     //api.deezer.com/$method/$param
     public JSONObject callPublicAPI(String method, String param) throws Exception {
         //Public API is rate limited (50 requests / 5s), returns error code 4 when exceeded
         for (int attempt = 1; ; attempt++) {
+            publicApiPace.await();
             JSONObject result = callPublicAPIOnce(method, param);
             JSONObject error = result.optJSONObject("error");
             if (error == null || error.optInt("code") != 4 || attempt >= 5) return result;
             Thread.sleep(1500L * attempt);
+        }
+    }
+
+    //Stays below Deezer's limit instead of running into it, some room is left for the app's own screens
+    final Pace publicApiPace = new Pace(40, 5000);
+
+    //At most count calls in any window of time
+    static class Pace {
+        private final long[] last;
+        private final long window;
+        private int next = 0;
+
+        Pace(int count, long windowMs) {
+            last = new long[count];
+            window = windowMs * 1_000_000L;
+            java.util.Arrays.fill(last, System.nanoTime() - window);
+        }
+
+        void await() throws InterruptedException {
+            long at;
+            synchronized (this) {
+                at = Math.max(System.nanoTime(), last[next] + window);
+                last[next] = at;
+                next = (next + 1) % last.length;
+            }
+            long wait = (at - System.nanoTime()) / 1_000_000L;
+            if (wait > 0) Thread.sleep(wait);
         }
     }
 
@@ -210,60 +251,105 @@ public class Deezer {
         connection.setRequestProperty("Accept-Language", contentLanguage + ",*");
         connection.setConnectTimeout(20000);
         connection.setReadTimeout(20000);
-        connection.connect();
-
-        //Get string data
-        StringBuilder data = new StringBuilder();
-        InputStream inputStream = connection.getInputStream();
-        try (Scanner scanner = new Scanner(new InputStreamReader(inputStream))) {
-            while (scanner.hasNext()) {
-                data.append(scanner.nextLine());
-            }
-        } finally {
-            connection.disconnect();
-        }
-
-        //Parse JSON & return
-        return new JSONObject(data.toString());
+        return new JSONObject(readText(connection));
     }
 
     // Method to call the Pipe API
     public JSONObject callPipeApi(Map<String, Object> params) throws Exception {
-        String jwtToken;
-        try {
-            jwtToken = getJsonWebToken();
-        } catch (Exception e) {
-            logger.error("Error getting JsonWebToken: " + e);
-            throw e;
+        for (int attempt = 1; ; attempt++) {
+            String jwtToken;
+            try {
+                jwtToken = getJsonWebToken();
+            } catch (Exception e) {
+                logger.error("Error getting JsonWebToken: " + e);
+                throw e;
+            }
+
+            // Headers
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cookie", cookie(session()[1]));
+            headers.put("Authorization", "Bearer " + jwtToken);
+
+            // Convert params to JSON string
+            String paramsJsonString = null;
+            if (params != null && !params.isEmpty()) {
+                JSONObject paramsJsonObject = new JSONObject(params);
+                paramsJsonString = paramsJsonObject.toString();
+            }
+
+            String response = POST("https://pipe.deezer.com/api/", paramsJsonString, headers);
+            if (response == null) throw new IOException("No response from Deezer (pipe)");
+            JSONObject out = new JSONObject(response);
+
+            //The saved token isn't accepted anymore, ask for a new one and try once more
+            JSONArray errors = out.optJSONArray("errors");
+            if (attempt == 1 && errors != null && errors.toString().toLowerCase(java.util.Locale.ROOT).contains("jwt")) {
+                forgetJsonWebToken(jwtToken);
+                continue;
+            }
+            return out;
         }
-
-        // Headers
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Cookie", "arl=" + arl + (sid == null ? "" : "; sid=" + sid));
-        headers.put("Authorization", "Bearer " + jwtToken);
-
-        // Convert params to JSON string
-        String paramsJsonString = null;
-        if (params != null && !params.isEmpty()) {
-            JSONObject paramsJsonObject = new JSONObject(params);
-            paramsJsonString = paramsJsonObject.toString();
-        }
-
-        String response = POST("https://pipe.deezer.com/api/", paramsJsonString, headers);
-        // Return response as JSONObject
-        return new JSONObject(response);
     }
 
-    // Method to get JSON Web Token
-    public String getJsonWebToken() throws Exception{
-        String urlString = "https://auth.deezer.com/login/arl?jo=p&rto=c&i=c";
-        Map<String, String> cookies = new HashMap<>();
-        cookies.put("Cookie", "arl=" + arl + (sid == null ? "" : "; sid=" + sid));
-        String response = POST(urlString, "", cookies);
+    private final Object jwtLock = new Object();
+    private String jwt;
+    private String jwtArl;
+    private long jwtUntil = 0;
 
-        // Parse JSON and return JWT
-        JSONObject body = new JSONObject(response);
-        return body.has("jwt") ? body.getString("jwt") : "";
+    private void forgetJsonWebToken(String old) {
+        synchronized (jwtLock) {
+            if (old.equals(jwt)) jwt = null;
+        }
+    }
+
+    // Method to get JSON Web Token, the same one is used until shortly before it expires
+    public String getJsonWebToken() throws Exception{
+        synchronized (jwtLock) {
+            String arl = String.valueOf(this.arl);
+            if (jwt != null && System.currentTimeMillis() < jwtUntil && arl.equals(jwtArl)) return jwt;
+            String urlString = "https://auth.deezer.com/login/arl?jo=p&rto=c&i=c";
+            Map<String, String> cookies = new HashMap<>();
+            cookies.put("Cookie", cookie(sid));
+            String response = POST(urlString, "", cookies);
+            if (response == null) throw new IOException("No response from Deezer (auth)");
+
+            // Parse JSON and return JWT
+            JSONObject body = new JSONObject(response);
+            String token = body.has("jwt") ? body.getString("jwt") : "";
+            long expires = jwtExpiry(token);
+            jwt = expires > 0 ? token : null;
+            jwtArl = arl;
+            jwtUntil = expires - 30 * 1000;
+            return token;
+        }
+    }
+
+    //Expiry time (ms) written in a JWT, 0 if it has none
+    static long jwtExpiry(String token) {
+        try {
+            String claims = token.split("\\.")[1].replace('-', '+').replace('_', '/');
+            String json = new String(base64(claims), StandardCharsets.UTF_8);
+            return new JSONObject(json).optLong("exp", 0) * 1000;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    //java.util.Base64 needs Android 8, the app runs from 7
+    static byte[] base64(String s) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(s.length());
+        int bits = 0, count = 0;
+        for (int i = 0; i < s.length() && s.charAt(i) != '='; i++) {
+            int v = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(s.charAt(i));
+            if (v < 0) throw new IllegalArgumentException("Not base64");
+            bits = bits << 6 | v;
+            count += 6;
+            if (count >= 8) {
+                count -= 8;
+                out.write(bits >> count);
+            }
+        }
+        return out.toByteArray();
     }
 
     public Lyrics getlyricsNew(String trackId) {
@@ -362,7 +448,7 @@ public class Deezer {
 
     // Returns URL and whether encrypted
     public Pair<String, Boolean> getTrackUrl(String trackId, String trackToken, String md5origin, String mediaVersion,
-            int quality, int refreshAttempt) {
+            int quality, int refreshAttempt) throws IOException {
         // Legit url gen
         if (this.licenseToken != null && (quality > 0)) {
             String url = null;
@@ -385,6 +471,9 @@ public class Deezer {
                         "\"track_tokens\": [\"" + trackToken + "\"]\n" +
                         "}";
                 String output = POST("https://media.deezer.com/v1/get_url", payload, cookies);
+                //No answer isn't "not available", or a short network problem would save a lower quality
+                if (output == null) output = POST("https://media.deezer.com/v1/get_url", payload, cookies);
+                if (output == null) throw new IOException("No response from Deezer (media)");
 
                 JSONObject result = new JSONObject(output);
 
@@ -416,6 +505,8 @@ public class Deezer {
                         }
                     }
                 }
+            } catch (IOException e) {
+                throw e;
             } catch (Exception e) {
                 e.printStackTrace();
                 logger.warn("Error getting streaming URL: " + e);
@@ -770,7 +861,9 @@ public class Deezer {
             this.logger = logger;
         }
 
-        String fallback(Deezer deezer) {
+        //Address of the track in the wanted quality or the next lower one there is, null if there is none.
+        //IOException if Deezer couldn't be asked
+        String fallback(Deezer deezer) throws IOException {
             //Quality fallback
             try {
                 String url = qualityFallback(deezer);
@@ -780,6 +873,8 @@ public class Deezer {
 
                 //Success
                 return url;
+            } catch (IOException e) {
+                throw e;
             } catch (Exception e) {
                 logger.warn("Quality fallback failed! ID: " + trackId + " " + e);
                 quality = initialQuality;
@@ -804,6 +899,8 @@ public class Deezer {
                         return fallback(deezer);
                     }
                 }
+            } catch (IOException e) {
+                throw e;
             } catch (Exception e) {
                 logger.error("ID fallback failed! ID: " + trackId + " " + e);
             }

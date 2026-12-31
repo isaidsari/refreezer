@@ -79,7 +79,13 @@ public class DownloadService extends Service {
     NotificationManagerCompat notificationManager;
 
     ArrayList<Download> downloads = new ArrayList<>();
+    //Tracks being worked on, in the order of the queue
     ArrayList<DownloadThread> threads = new ArrayList<>();
+    //Tracks prepared ahead of time, so the next audio starts right after the last one.
+    //More than one made no difference in tools/download-bench, only more requests at once
+    static final int PREPARE_AHEAD = 1;
+    //Small requests of a track that don't depend on each other run at the same time
+    final java.util.concurrent.ExecutorService requests = java.util.concurrent.Executors.newCachedThreadPool();
     Handler progressUpdateHandler = new Handler();
     DownloadLog logger = new DownloadLog();
     //Keep CPU & network alive while downloading with screen off
@@ -131,11 +137,14 @@ public class DownloadService extends Service {
 
     @Override
     public void onDestroy() {
+        //Back to the queue, not failed
+        stop();
         releaseLocks();
         //Cancel notifications
         notificationManager.cancelAll();
         //Logger
         logger.close();
+        requests.shutdown();
         super.onDestroy();
     }
 
@@ -184,7 +193,23 @@ public class DownloadService extends Service {
         }
     }
 
+    //Tracks of an album need the same album information and cover at the same moment,
+    //the first one fetches it and the others wait for it instead of asking again
+    final java.util.concurrent.ConcurrentHashMap<String, Object> fetchLocks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    Object fetchLock(String key) {
+        Object lock = new Object();
+        Object existing = fetchLocks.putIfAbsent(key, lock);
+        return existing == null ? lock : existing;
+    }
+
     JSONObject getAlbumJson(String albumId) throws Exception {
+        synchronized (fetchLock("album " + albumId)) {
+            return fetchAlbumJson(albumId);
+        }
+    }
+
+    private JSONObject fetchAlbumJson(String albumId) throws Exception {
         JSONObject album = albumCache.get(albumId);
         if (album != null) return album;
         album = deezer.callPublicAPI("album", albumId);
@@ -205,6 +230,12 @@ public class DownloadService extends Service {
     //null if the track has no cover, IOException if it couldn't be downloaded (network...)
     File fetchCover(String md5) throws Exception {
         if (md5 == null || !md5.matches("[0-9a-fA-F]{8,64}")) return null;
+        synchronized (fetchLock("cover " + md5)) {
+            return downloadCover(md5);
+        }
+    }
+
+    private File downloadCover(String md5) throws Exception {
         File dir = new File(getCacheDir(), "covers");
         if (!dir.exists() && !dir.mkdirs() && !dir.exists())
             throw new java.io.IOException("Unable to create cover cache");
@@ -323,70 +354,49 @@ public class DownloadService extends Service {
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
     }
 
-    //Update download tasks
+    //Moves the queue on: puts away finished tracks, hands out free audio slots, starts new tracks.
+    //Called from the download threads too, whenever one of them gets a step further
     private synchronized void updateQueue() {
-        db.beginTransaction();
+        saveFinished();
 
-        //Clear downloaded tracks
-        for (int i = threads.size() - 1; i >= 0; i--) {
-            Download.DownloadState state = threads.get(i).download.state;
-            if (state == Download.DownloadState.NONE || state == Download.DownloadState.DONE || state == Download.DownloadState.ERROR || state == Download.DownloadState.DEEZER_ERROR) {
-                Download d = threads.get(i).download;
-                //Failures are often temporary (connection dropped / switched with screen off),
-                //put it back to queue a few times before giving up
-                if ((state == Download.DownloadState.ERROR || state == Download.DownloadState.DEEZER_ERROR)
-                        && running && d.autoRetries < MAX_AUTO_RETRIES) {
-                    d.autoRetries++;
-                    logger.warn("Download failed, retrying automatically (" + d.autoRetries + "/" + MAX_AUTO_RETRIES + ")", d);
-                    d.state = Download.DownloadState.NONE;
-                    state = Download.DownloadState.NONE;
-                }
-                //Update in queue
-                for (int j = 0; j < downloads.size(); j++) {
-                    if (downloads.get(j).id == d.id) {
-                        downloads.set(j, d);
-                    }
-                }
-                updateProgress();
-                //Save to DB
-                ContentValues row = new ContentValues();
-                row.put("state", state.getValue());
-                row.put("quality", d.quality);
-                db.update("Downloads", row, "id == ?", new String[]{Integer.toString(d.id)});
-
-                //Update library. ACTION_MEDIA_SCANNER_SCAN_FILE broadcast is ignored on newer Android,
-                //and the media store may have indexed the file before tagging (or not noticed the rename),
-                //which shows the track as unknown artist/album in music players.
-                if (state == Download.DownloadState.DONE && !d.priv && threads.get(i).outFile != null) {
-                    MediaScannerConnection.scanFile(context, new String[]{threads.get(i).outFile.getPath()}, null, null);
-                }
-
-                //Remove thread
-                threads.remove(i);
+        if (running && settings != null) {
+            int slots = Math.max(1, settings.downloadThreads);
+            int downloading = 0, finishing = 0, waiting = 0;
+            for (DownloadThread t : threads) {
+                if (t.stage == Stage.AUDIO) downloading++;
+                else if (t.stage == Stage.FINISH) finishing++;
+                else waiting++;
             }
-        }
-
-        db.setTransactionSuccessful();
-        db.endTransaction();
-
-        //Create new download tasks
-        if (running) {
-            int nThreads = settings.downloadThreads - threads.size();
-            for (int i = 0; i < nThreads; i++) {
-                for (int j = 0; j < downloads.size(); j++) {
-                    if (downloads.get(j).state == Download.DownloadState.NONE) {
-                        //Update download
-                        Download d = downloads.get(j);
-                        d.state = Download.DownloadState.DOWNLOADING;
-                        downloads.set(j, d);
-
-                        //Create thread
-                        DownloadThread thread = new DownloadThread(d);
-                        thread.start();
-                        threads.add(thread);
-                        break;
-                    }
-                }
+            //Free audio slots go to tracks that have everything they need, in the order of the queue.
+            //If the storage can't keep up with decrypting and tagging, the network waits for it
+            for (DownloadThread t : threads) {
+                if (downloading >= slots || finishing > slots) break;
+                if (t.stage != Stage.READY || t.stopDownload) continue;
+                t.startAudio();
+                downloading++;
+                waiting--;
+            }
+            //Start on new tracks
+            int wanted = slots + PREPARE_AHEAD - downloading - waiting;
+            for (int i = 0; i < downloads.size() && wanted > 0; i++) {
+                Download d = downloads.get(i);
+                if (d.state != Download.DownloadState.NONE || d.active) continue;
+                d.active = true;
+                DownloadThread thread = new DownloadThread(d, settings);
+                threads.add(thread);
+                thread.start();
+                wanted--;
+            }
+            //As many tracks as there are slots show as downloading, the ones prepared ahead stay queued
+            int shown = 0;
+            for (DownloadThread t : threads) {
+                if (t.download.state == Download.DownloadState.DOWNLOADING) shown++;
+            }
+            for (DownloadThread t : threads) {
+                if (shown >= slots) break;
+                if (t.download.state != Download.DownloadState.NONE || t.finished || t.stopDownload) continue;
+                t.download.state = Download.DownloadState.DOWNLOADING;
+                shown++;
             }
             //Check if last download
             if (threads.isEmpty()) {
@@ -397,6 +407,57 @@ public class DownloadService extends Service {
         //Send updates to UI
         updateProgress();
         updateState();
+    }
+
+    //Removes finished threads, saves their result to the database and the media library
+    private void saveFinished() {
+        ArrayList<DownloadThread> finished = new ArrayList<>();
+        for (DownloadThread t : threads) {
+            if (!t.finished) continue;
+            finished.add(t);
+            Download d = t.download;
+            //Failures are often temporary (connection dropped / switched with screen off),
+            //put it back to queue a few times before giving up
+            if ((d.state == Download.DownloadState.ERROR || d.state == Download.DownloadState.DEEZER_ERROR)
+                    && running && d.autoRetries < MAX_AUTO_RETRIES) {
+                d.autoRetries++;
+                logger.warn("Download failed, retrying automatically (" + d.autoRetries + "/" + MAX_AUTO_RETRIES + ")", d);
+                d.state = Download.DownloadState.NONE;
+            }
+        }
+        if (finished.isEmpty()) return;
+        //Final state to the UI, while they are still in the list
+        updateProgress();
+        threads.removeAll(finished);
+
+        //Save to DB. The app writes to the same file from another process, while it adds a long playlist
+        //the database can be locked. The state in memory counts until the service restarts
+        try {
+            db.beginTransaction();
+            try {
+                for (DownloadThread t : finished) {
+                    ContentValues row = new ContentValues();
+                    row.put("state", t.download.state.getValue());
+                    row.put("quality", t.download.quality);
+                    db.update("Downloads", row, "id == ?", new String[]{Integer.toString(t.download.id)});
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (Exception e) {
+            logger.error("Unable to save download state: " + e);
+        }
+
+        for (DownloadThread t : finished) {
+            t.download.active = false;
+            //Update library. ACTION_MEDIA_SCANNER_SCAN_FILE broadcast is ignored on newer Android,
+            //and the media store may have indexed the file before tagging (or not noticed the rename),
+            //which shows the track as unknown artist/album in music players.
+            if (t.download.state == Download.DownloadState.DONE && !t.download.priv && t.outFile != null) {
+                MediaScannerConnection.scanFile(context, new String[]{t.outFile.getPath()}, null, null);
+            }
+        }
     }
 
     //Send state change to UI
@@ -413,11 +474,6 @@ public class DownloadService extends Service {
         sendMessage(SERVICE_ON_STATE_CHANGE, b);
     }
 
-    //Called from download threads, updateQueue is synchronized to prevent threads racing
-    private void updateQueueWrapper() {
-        updateQueue();
-    }
-
     //Loads downloads from database
     private synchronized void loadDownloads() {
         Cursor cursor = db.query("Downloads", null, null, null, null, null, null);
@@ -432,11 +488,11 @@ public class DownloadService extends Service {
 
             //Duplicate check
             int downloadId = cursor.getInt(0);
-            Download.DownloadState state = Download.DownloadState.values()[cursor.getInt(1)];
+            Download.DownloadState state = Download.DownloadState.values()[cursor.getInt(4)];
             Integer i = indexById.get(downloadId);
             if (i != null) {
                 //Different state, update state, only for finished/error
-                if (downloads.get(i).state != state && downloads.get(i).state.getValue() >= 3) {
+                if (!downloads.get(i).active && downloads.get(i).state != state && downloads.get(i).state.getValue() >= 3) {
                     downloads.set(i, Download.fromSQL(cursor));
                 }
                 continue;
@@ -460,183 +516,324 @@ public class DownloadService extends Service {
     }
 
 
+    //PREPARE: track information and stream address are fetched
+    //READY: waiting for an audio slot, AUDIO: has one, FINISH: slot given back, file is decrypted, tagged and saved
+    enum Stage { PREPARE, READY, AUDIO, FINISH }
+
+    //Why a download ended without a file, state is what the UI shows
+    static class DownloadFailure extends Exception {
+        final Download.DownloadState state;
+
+        DownloadFailure(Download.DownloadState state, String message, Throwable cause) {
+            super(cause == null ? message : message + " " + cause, cause);
+            this.state = state;
+        }
+    }
+
+    //Stopped by the user, goes back to the queue
+    static class DownloadStopped extends Exception {
+    }
+
+    //Downloads one track. Only its audio takes one of the slots the user sets, everything before
+    //and after runs beside the audio of other tracks
     public class DownloadThread extends Thread {
 
-        Download download;
+        final Download download;
+        final DownloadSettings settings;
         File parentDir;
         File outFile;
         JSONObject trackJson;
         JSONObject albumJson;
-        JSONObject privateJson;
-        Lyrics lyricsData = null;
+        volatile JSONObject privateJson;
+        volatile Lyrics lyricsData = null;
         volatile boolean stopDownload = false;
+        volatile boolean finished = false;
+        volatile Stage stage = Stage.PREPARE;
+        Deezer.QualityInfo qualityInfo;
+        String sURL;
+        boolean replaceExisting = false;
+        //Running next to the audio
+        java.util.concurrent.Future<File> cover;
+        java.util.concurrent.Future<?> lyrics, contributors;
 
-        DownloadThread(Download download) {
+        DownloadThread(Download download, DownloadSettings settings) {
             this.download = download;
+            this.settings = settings;
         }
 
         @Override
         public void run() {
-            //Set state
-            download.state = Download.DownloadState.DOWNLOADING;
-
-            //No connection (e.g. wifi asleep / switching networks with screen off), wait for it
-            if (!waitForNetwork()) {
-                download.state = stopDownload ? Download.DownloadState.NONE : Download.DownloadState.ERROR;
-                if (!stopDownload) logger.error("No network connection", download);
-                exit();
-                return;
+            Download.DownloadState result = Download.DownloadState.ERROR;
+            try {
+                result = process();
+            } catch (DownloadStopped | InterruptedException e) {
+                result = Download.DownloadState.NONE;
+            } catch (DownloadFailure e) {
+                logger.error(e.getMessage(), download);
+                if (e.getCause() != null) e.getCause().printStackTrace();
+                result = stopDownload ? Download.DownloadState.NONE : e.state;
+            } catch (Throwable e) {
+                //Anything unexpected fails this track only, not the whole service
+                logger.error("Unexpected error: " + e, download);
+                e.printStackTrace();
+                if (stopDownload) result = Download.DownloadState.NONE;
             }
+            download.state = result;
+            finished = true;
+            updateQueue();
+        }
 
-            //Authorize deezer api (synchronized, other threads wait for it)
-            deezer.authorize();
+        private Download.DownloadState process() throws Exception {
+            //No connection (e.g. wifi asleep / switching networks with screen off), wait for it
+            waitForNetwork();
+            login();
+            fetchTrackInfo();
+            if (alreadyDownloaded()) return Download.DownloadState.DONE;
+            fetchExtras();
 
+            //Temporary encrypted file, quality in name so a partial file of a different quality is never resumed
+            File tmpFile = new File(getCacheDir(), download.id + "_" + qualityInfo.trackId + "_" + qualityInfo.quality + ".ENC");
+            cleanTmpFiles(tmpFile);
+
+            waitForSlot();
+            downloadAudio(tmpFile);
+            if (stopDownload) throw new DownloadStopped();
+
+            //Give the slot to the next track, the rest doesn't need the network
+            download.state = Download.DownloadState.POST;
+            stage = Stage.FINISH;
+            updateQueue();
+            markComplete(tmpFile);
+            finish(tmpFile);
+            return Download.DownloadState.DONE;
+        }
+
+        private DownloadFailure failure(String message, Throwable cause) {
+            return new DownloadFailure(Download.DownloadState.ERROR, message, cause);
+        }
+
+        //Request that is tried again if the connection fails, it often does for a moment when
+        //the phone changes networks
+        private <T> T retrying(java.util.concurrent.Callable<T> request) throws Exception {
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    return request.call();
+                } catch (java.io.IOException e) {
+                    if (attempt == 3 || stopDownload) throw e;
+                    logger.warn("Request failed, trying again: " + e, download);
+                    pause(1500L * attempt);
+                    waitForNetwork();
+                }
+            }
+        }
+
+        //Result of a request running in the background, with its own exception
+        private <T> T await(java.util.concurrent.Future<T> future) throws Exception {
+            try {
+                return future.get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
+                throw e;
+            }
+        }
+
+        private void login() throws Exception {
+            retrying(() -> {
+                deezer.authorize();
+                if (!deezer.authorized) throw new java.io.IOException("Unable to log in to Deezer");
+                return null;
+            });
+        }
+
+        //Track and album information and the stream address, both at the same time
+        private void fetchTrackInfo() throws Exception {
+            java.util.concurrent.Future<JSONObject[]> info = null;
             //Don't fetch meta if user uploaded mp3
             if (!download.isUserUploaded()) {
-                try {
-                    trackJson = deezer.callPublicAPI("track", download.trackId);
-                    if (trackJson.has("error"))
-                        throw new java.io.IOException("Track metadata unavailable: " + trackJson.get("error"));
-                    albumJson = getAlbumJson(Integer.toString(trackJson.getJSONObject("album").getInt("id")));
-                } catch (Exception e) {
-                    logger.error("Unable to fetch track and album metadata! " + e, download);
-                    e.printStackTrace();
-                    download.state = Download.DownloadState.ERROR;
-                    exit();
-                    return;
-                }
+                info = requests.submit(() -> {
+                    JSONObject track = retrying(() -> checked(deezer.callPublicAPI("track", download.trackId)));
+                    String albumId = Integer.toString(track.getJSONObject("album").getInt("id"));
+                    return new JSONObject[]{track, retrying(() -> getAlbumJson(albumId))};
+                });
             }
 
-            //Fallback
-            Deezer.QualityInfo qualityInfo = new Deezer.QualityInfo(this.download.quality, this.download.streamTrackId, this.download.trackToken, this.download.md5origin, this.download.mediaVersion, logger);
-            String sURL = null;
-            if (!download.isUserUploaded()) {
-                try {
-                    sURL = qualityInfo.fallback(deezer);
-                    if (sURL == null)
-                        throw new Exception("No more to fallback!");
-
-                    download.quality = qualityInfo.quality;
-                } catch (Exception e) {
-                    logger.error("Fallback failed " + e.toString());
-                    download.state = Download.DownloadState.DEEZER_ERROR;
-                    exit();
-                    return;
-                }
-            } else {
-                //User uploaded MP3
-                qualityInfo.quality = 3;
+            Exception addressError = null;
+            try {
+                fetchAddress();
+            } catch (Exception e) {
+                addressError = e;
             }
+            if (info != null) {
+                try {
+                    JSONObject[] result = await(info);
+                    trackJson = result[0];
+                    albumJson = result[1];
+                } catch (DownloadStopped | DownloadFailure e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw failure("Unable to fetch track and album metadata!", e);
+                }
+            }
+            if (addressError instanceof DownloadStopped || addressError instanceof DownloadFailure) throw addressError;
+            if (addressError instanceof java.io.IOException) throw failure("Unable to get the stream address!", addressError);
+            if (addressError != null) throw new DownloadFailure(Download.DownloadState.DEEZER_ERROR, "Fallback failed", addressError);
+            if (!download.isUserUploaded()) download.quality = qualityInfo.quality;
+        }
 
+        private JSONObject checked(JSONObject track) throws Exception {
+            if (track.has("error")) throw new Exception("Track metadata unavailable: " + track.get("error"));
+            return track;
+        }
+
+        //Stream address in the wanted quality, or the next lower one Deezer has
+        private void fetchAddress() throws Exception {
+            sURL = retrying(() -> {
+                qualityInfo = new Deezer.QualityInfo(download.isUserUploaded() ? 3 : download.quality, download.streamTrackId,
+                        download.trackToken, download.md5origin, download.mediaVersion, logger);
+                return qualityInfo.fallback(deezer);
+            });
+            if (sURL == null) throw new Exception("No more to fallback!");
+        }
+
+        //Sets the output file. True if it's there already and doesn't have to be replaced
+        private boolean alreadyDownloaded() throws Exception {
             if (!download.priv) {
-                //Check file
                 try {
                     if (download.isUserUploaded()) {
                         outFile = new File(Deezer.generateUserUploadedMP3Filename(download.path, download.title));
                     } else {
                         outFile = new File(Deezer.generateFilename(download.path, trackJson, albumJson, qualityInfo.quality));
                     }
-                    parentDir = new File(outFile.getParent());
                 } catch (Exception e) {
-                    logger.error("Error generating track filename (" + download.path + "): " + e.toString(), download);
-                    e.printStackTrace();
-                    download.state = Download.DownloadState.ERROR;
-                    exit();
-                    return;
+                    throw failure("Error generating track filename (" + download.path + "):", e);
                 }
             } else {
                 //Private track
                 outFile = new File(download.path);
-                parentDir = new File(outFile.getParent());
             }
+            parentDir = new File(outFile.getParent());
+            if (!outFile.exists()) return false;
+
             //File already exists. It's replaced (only once the new one is complete) when overwriting
             //is enabled, or when it's incomplete / untagged (left by older versions)
-            boolean replaceExisting = false;
-            if (outFile.exists()) {
-                if (settings.overwriteDownload) {
-                    replaceExisting = true;
-                } else if (!isCompleteFile(outFile, qualityInfo.quality)) {
-                    logger.warn("Existing file looks incomplete, downloading again: " + outFile.getPath(), download);
-                    replaceExisting = true;
-                } else if (!download.priv && !download.isUserUploaded() && settings.tags.title && !Deezer.hasTitleTag(outFile)) {
-                    logger.warn("Existing file has no tags, downloading again: " + outFile.getPath(), download);
-                    replaceExisting = true;
-                } else {
-                    download.state = Download.DownloadState.DONE;
-                    exit();
-                    return;
-                }
+            replaceExisting = true;
+            if (settings.overwriteDownload) return false;
+            if (!isCompleteFile(outFile, qualityInfo.quality)) {
+                logger.warn("Existing file looks incomplete, downloading again: " + outFile.getPath(), download);
+                return false;
             }
+            if (!download.priv && !download.isUserUploaded() && settings.tags.title && !Deezer.hasTitleTag(outFile)) {
+                logger.warn("Existing file has no tags, downloading again: " + outFile.getPath(), download);
+                return false;
+            }
+            return true;
+        }
 
-            //Cover, lyrics and extra metadata are fetched before the audio, a failure here
-            //doesn't waste the download and the file is never saved without them
-            File coverCacheFile = null;
-            if (!download.priv && !download.isUserUploaded()) {
-                if (settings.trackCover || settings.tags.albumArt) {
+        //Cover, lyrics and extra metadata come in next to the audio. The file is never saved without them,
+        //if they fail the audio is kept in the cache and the next try goes on from there
+        private void fetchExtras() {
+            if (download.priv || download.isUserUploaded()) return;
+            if (settings.trackCover || settings.tags.albumArt)
+                cover = requests.submit(() -> fetchCover(Deezer.optText(trackJson, "md5_image")));
+            if (settings.downloadLyrics || settings.tags.lyrics)
+                lyrics = requests.submit(this::fetchLyrics);
+            //Composer, producer etc. are only in the private API
+            if (settings.tags.contributors) {
+                contributors = requests.submit(() -> {
                     try {
-                        coverCacheFile = fetchCover(Deezer.optText(trackJson, "md5_image"));
+                        retrying(this::pageTrack);
                     } catch (Exception e) {
-                        logger.error("Error downloading cover! " + e, download);
-                        download.state = Download.DownloadState.ERROR;
-                        exit();
-                        return;
+                        if (!stopDownload) logger.warn("Unable to fetch contributors! " + e, download);
                     }
-                }
-                fetchLyricsAndContributors();
+                });
             }
+        }
 
-            //Temporary encrypted file, quality in name so a partial file of a different quality is never resumed
-            File tmpFile = new File(getCacheDir(), download.id + "_" + qualityInfo.trackId + "_" + qualityInfo.quality + ".ENC");
-            cleanTmpFiles(tmpFile);
+        private void waitForSlot() throws Exception {
+            stage = Stage.READY;
+            updateQueue();
+            synchronized (this) {
+                while (stage != Stage.AUDIO && !stopDownload) wait();
+            }
+            if (stopDownload) throw new DownloadStopped();
+        }
 
-            //Download, retry (resuming) on network errors e.g. when connection drops with screen off
-            try {
-                for (int attempt = 1; ; attempt++) {
-                    try {
-                        downloadFile(sURL, tmpFile);
-                        break;
-                    } catch (java.io.IOException e) {
-                        if (attempt >= 5 || stopDownload) throw e;
-                        logger.warn("Download attempt " + attempt + " failed, retrying: " + e, download);
-                        Thread.sleep(Math.min(2000L << (attempt - 1), 30000L));
-                        if (!waitForNetwork()) throw e;
-                    }
-                }
-                if (stopDownload) {
-                    download.state = Download.DownloadState.NONE;
-                    exit();
-                    return;
-                }
-                //Update
-                download.state = Download.DownloadState.POST;
-                updateProgress();
-            } catch (Exception e) {
-                //Download error
-                logger.error("Download error: " + e.toString(), download);
-                e.printStackTrace();
-                download.state = Download.DownloadState.ERROR;
-                exit();
+        //Called with the queue locked
+        void startAudio() {
+            download.state = Download.DownloadState.DOWNLOADING;
+            synchronized (this) {
+                stage = Stage.AUDIO;
+                notifyAll();
+            }
+        }
+
+        //Download, retry (resuming) on network errors e.g. when connection drops with screen off
+        private void downloadAudio(File tmpFile) throws Exception {
+            if (isComplete(tmpFile)) {
+                download.filesize = download.received = tmpFile.length();
                 return;
             }
+            boolean newAddress = false;
+            int failures = 0;
+            while (!stopDownload) {
+                long before = tmpFile.length();
+                try {
+                    downloadFile(sURL, tmpFile);
+                    return;
+                } catch (AddressExpired e) {
+                    //Waited too long for its turn (or for the network), ask for a fresh one
+                    if (newAddress) throw failure("Download error:", e);
+                    newAddress = true;
+                    int quality = qualityInfo.quality;
+                    String trackId = qualityInfo.trackId;
+                    try {
+                        fetchAddress();
+                    } catch (DownloadStopped | DownloadFailure e2) {
+                        throw e2;
+                    } catch (Exception e2) {
+                        throw failure("Download error:", e2);
+                    }
+                    //Another file than the one this was prepared for, start over
+                    if (quality != qualityInfo.quality || !trackId.equals(qualityInfo.trackId))
+                        throw failure("Download error:", e);
+                } catch (java.io.IOException e) {
+                    if (stopDownload) break;
+                    //Only tries that got nowhere count, a long file may survive any number of short drops
+                    failures = tmpFile.length() - before > 256 * 1024 ? 1 : failures + 1;
+                    if (failures >= 5) throw failure("Download error:", e);
+                    logger.warn("Download attempt failed, retrying: " + e, download);
+                    pause(failures == 1 ? 300 : 1000L << failures);
+                    waitForNetwork();
+                } catch (Exception e) {
+                    throw failure("Download error:", e);
+                }
+            }
+        }
 
-            //Post processing
+        private void finish(File tmpFile) throws Exception {
+            File coverCacheFile = null;
+            if (cover != null) {
+                try {
+                    coverCacheFile = await(cover);
+                } catch (Exception e) {
+                    throw failure("Error downloading cover!", e);
+                }
+            }
+            if (lyrics != null) await(lyrics);
+            if (contributors != null) await(contributors);
+            //Stopping may have cut these short. The audio stays in the cache, saving goes on from here next time
+            if (stopDownload) throw new DownloadStopped();
 
             //If exists (duplicate download in DB, finished meanwhile), don't overwrite.
             if (!replaceExisting && outFile.exists()) {
-                tmpFile.delete();
-                new File(tmpFile.getPath() + ".etag").delete();
-                download.state = Download.DownloadState.DONE;
-                exit();
+                deleteTmp(tmpFile);
                 return;
             }
 
             //Create dirs
-            if (!parentDir.exists() && !parentDir.mkdirs()) {
-                //Log & Exit
-                logger.error("Couldn't create output folder: " + parentDir.getPath() + "! ", download);
-                download.state = Download.DownloadState.ERROR;
-                exit();
-                return;
+            //(another track of the same album may have just made them)
+            if (!parentDir.exists() && !parentDir.mkdirs() && !parentDir.isDirectory()) {
+                throw failure("Couldn't create output folder: " + parentDir.getPath() + "!", null);
             }
 
             //Work on a hidden file next to the output and rename it once everything is done,
@@ -652,27 +849,18 @@ public class DownloadService extends Service {
                 } else if (!tmpFile.renameTo(partFile)) {
                     copyFile(tmpFile, partFile);
                 }
-                tmpFile.delete();
-                new File(tmpFile.getPath() + ".etag").delete();
+                deleteTmp(tmpFile);
             } catch (Exception e) {
                 //Don't keep (possibly corrupted) data around
                 partFile.delete();
-                tmpFile.delete();
-                new File(tmpFile.getPath() + ".etag").delete();
-                logger.error("Error decrypting/moving file! " + outFile.getPath() + ", " + e.toString(), download);
-                e.printStackTrace();
-                download.state = Download.DownloadState.ERROR;
-                exit();
-                return;
+                deleteTmp(tmpFile);
+                throw failure("Error decrypting/moving file! " + outFile.getPath() + ",", e);
             }
 
             //Decrypted data must be the expected format, otherwise (wrong key, error page...) it's garbage
             if (!download.priv && !SaveFiles.isValidAudio(partFile, outFile.getName())) {
-                logger.error("Downloaded file isn't valid audio, discarding: " + outFile.getPath(), download);
                 partFile.delete();
-                download.state = Download.DownloadState.ERROR;
-                exit();
-                return;
+                throw failure("Downloaded file isn't valid audio, discarding: " + outFile.getPath(), null);
             }
 
             //Tags, ignore on user uploaded. Tagging happens on the hidden part file, so the file only
@@ -693,23 +881,20 @@ public class DownloadService extends Service {
                 }
                 if (tagError != null) {
                     //An untagged file shows as unknown artist/album, fail (and retry) instead of saving it
-                    logger.error("Unable to tag file, not saving it: " + tagError, download);
                     partFile.delete();
-                    download.state = Download.DownloadState.ERROR;
-                    exit();
-                    return;
+                    throw failure("Unable to tag file, not saving it:", tagError);
                 }
             }
+
+            //On the storage for good before it gets its name
+            SaveFiles.sync(partFile);
 
             //Move to final name
             if (!partFile.renameTo(outFile)) {
                 //Some file systems don't replace on rename
                 if (!(outFile.delete() && partFile.renameTo(outFile))) {
-                    logger.error("Error renaming file! " + outFile.getPath(), download);
                     partFile.delete();
-                    download.state = Download.DownloadState.ERROR;
-                    exit();
-                    return;
+                    throw failure("Error renaming file! " + outFile.getPath(), null);
                 }
             }
 
@@ -741,10 +926,6 @@ public class DownloadService extends Service {
                 if (settings.albumCover)
                     downloadAlbumCover(albumJson, coverCacheFile);
             }
-
-            download.state = Download.DownloadState.DONE;
-            //Queue update
-            updateQueueWrapper();
         }
 
         //Download (or resume) url into file, validates the server honored the range and the length
@@ -754,8 +935,9 @@ public class DownloadService extends Service {
             File validatorFile = new File(tmpFile.getPath() + ".etag");
             String validator = null;
             if (start > 0 && validatorFile.exists()) {
-                try (java.util.Scanner scanner = new java.util.Scanner(validatorFile)) {
-                    if (scanner.hasNextLine()) validator = scanner.nextLine().trim();
+                try {
+                    validator = firstLine(validatorFile);
+                    if (validator.isEmpty()) validator = null;
                 } catch (Exception ignored) {
                 }
             }
@@ -771,6 +953,9 @@ public class DownloadService extends Service {
             }
             if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
                 connection.disconnect();
+                if (code == 401 || code == 403 || code == 404 || code == 410) throw new AddressExpired("HTTP " + code);
+                //Server busy, worth another try
+                if (code == 429 || code >= 500) throw new java.io.IOException("HTTP " + code);
                 throw new Exception("HTTP " + code);
             }
             if (start > 0) {
@@ -820,12 +1005,48 @@ public class DownloadService extends Service {
                     //Stop/Cancel download, partial file is kept for resuming
                     if (stopDownload) return;
                 }
-                outputStream.getFD().sync();
                 if (contentLength >= 0 && received != contentLength)
                     throw new java.io.IOException("Incomplete download, received " + received + " of " + contentLength + " bytes");
             } finally {
                 connection.disconnect();
             }
+        }
+
+        //Second line of the validator file: size of the complete download. Written after the data itself is
+        //on the storage, so a track that was cut off while being saved doesn't have to be downloaded again
+        private void markComplete(File tmpFile) {
+            File validatorFile = new File(tmpFile.getPath() + ".etag");
+            try {
+                SaveFiles.sync(tmpFile);
+                String validator = validatorFile.exists() ? firstLine(validatorFile) : "";
+                try (FileOutputStream fos = new FileOutputStream(validatorFile)) {
+                    fos.write((validator + "\n" + tmpFile.length() + "\n").getBytes());
+                }
+            } catch (Exception e) {
+                logger.warn("Unable to mark download as complete: " + e, download);
+            }
+        }
+
+        private boolean isComplete(File tmpFile) {
+            File validatorFile = new File(tmpFile.getPath() + ".etag");
+            if (!tmpFile.exists() || tmpFile.length() == 0 || !validatorFile.exists()) return false;
+            try (java.util.Scanner scanner = new java.util.Scanner(validatorFile)) {
+                scanner.nextLine();
+                return scanner.hasNextLine() && scanner.nextLine().trim().equals(Long.toString(tmpFile.length()));
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        private String firstLine(File file) throws Exception {
+            try (java.util.Scanner scanner = new java.util.Scanner(file)) {
+                return scanner.hasNextLine() ? scanner.nextLine().trim() : "";
+            }
+        }
+
+        private void deleteTmp(File tmpFile) {
+            tmpFile.delete();
+            new File(tmpFile.getPath() + ".etag").delete();
         }
 
         private HttpsURLConnection openConnection(String sURL, long start, String ifRange) throws Exception {
@@ -846,18 +1067,27 @@ public class DownloadService extends Service {
             return connection;
         }
 
-        //Wait up to 5 minutes for a network connection, false if none (or download stopped)
-        private boolean waitForNetwork() {
-            long deadline = System.currentTimeMillis() + 5 * 60 * 1000;
+        //Waits for a network connection. A track that shows as downloading gives up after 5 minutes,
+        //the ones prepared ahead wait until it's their turn
+        private void waitForNetwork() throws Exception {
+            long waited = 0;
             while (!isNetworkAvailable()) {
-                if (stopDownload || System.currentTimeMillis() > deadline) return false;
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException e) {
-                    return false;
-                }
+                if (stopDownload) throw new DownloadStopped();
+                if (waited > 5 * 60 * 1000) throw failure("No network connection", null);
+                pause(2000);
+                if (download.state != Download.DownloadState.NONE) waited += 2000;
             }
-            return !stopDownload;
+            if (stopDownload) throw new DownloadStopped();
+        }
+
+        //Sleeps, stopping the download ends it right away
+        private void pause(long ms) throws Exception {
+            long end = System.nanoTime() + ms * 1_000_000L;
+            synchronized (this) {
+                long left;
+                while (!stopDownload && (left = (end - System.nanoTime()) / 1_000_000L) > 0) wait(left);
+            }
+            if (stopDownload) throw new DownloadStopped();
         }
 
         //Rough check whether an existing file is a complete download, older versions could leave
@@ -922,72 +1152,68 @@ public class DownloadService extends Service {
             }
         }
 
-        //Fetches lyrics (tag / .lrc) and the private track data (contributors), best effort
-        private void fetchLyricsAndContributors() {
-            if (settings.downloadLyrics || settings.tags.lyrics) {
-                //"No lyrics" is fine, but a failed request (network, session) is retried,
-                //otherwise the file would be saved without lyrics it should have
-                for (int attempt = 1; attempt <= 3; attempt++) {
-                    try {
-                        lyricsData = deezer.getlyricsNew(download.trackId);
-                        if (!lyricsData.isLoaded()) {
-                            if (lyricsData.getErrorMessage() != null) {
-                                logger.warn("Error getting lyrics from Pipe API: " + lyricsData.getErrorMessage(), download);
-                                logger.warn("Trying classic API for lyrics");
-                            }
-                            JSONObject results = pageTrack();
-                            if (results.has("LYRICS") && !results.isNull("LYRICS"))
-                                lyricsData = new LyricsClassic(results.getJSONObject("LYRICS"));
-                        }
-                        break;
-                    } catch (Exception e) {
-                        pageTrackResults = null;
-                        if (attempt == 3) {
-                            logger.error("Unable to fetch lyrics, saving without them: " + e, download);
-                            lyricsData = null;
-                        } else {
-                            logger.warn("Unable to fetch lyrics, retrying: " + e, download);
-                            try {
-                                Thread.sleep(3000L * attempt);
-                            } catch (InterruptedException ignored) {
-                                break;
-                            }
-                            waitForNetwork();
-                        }
-                    }
-                }
-            }
-            //Composer, producer etc. are only in the private API
-            if (settings.tags.contributors && privateJson == null) {
+        //Fetches lyrics (tag / .lrc), best effort
+        private Void fetchLyrics() throws Exception {
+            //"No lyrics" is fine, but a failed request (network, session) is retried,
+            //otherwise the file would be saved without lyrics it should have
+            for (int attempt = 1; ; attempt++) {
                 try {
-                    pageTrack();
+                    Lyrics found = deezer.getlyricsNew(download.trackId);
+                    String error = found.getErrorMessage();
+                    if (!found.isLoaded()) {
+                        if (error != null) {
+                            logger.warn("Error getting lyrics from Pipe API: " + error, download);
+                            logger.warn("Trying classic API for lyrics");
+                        }
+                        JSONObject results = pageTrack();
+                        if (results.has("LYRICS") && !results.isNull("LYRICS")) found = new LyricsClassic(results.getJSONObject("LYRICS"));
+                        //Neither has them, but one didn't say so: ask once more
+                        else if (error != null && attempt == 1) throw new java.io.IOException(error);
+                    }
+                    lyricsData = found;
+                    return null;
                 } catch (Exception e) {
-                    logger.warn("Unable to fetch contributors! " + e, download);
+                    if (stopDownload) throw new DownloadStopped();
+                    if (attempt == 3) {
+                        logger.error("Unable to fetch lyrics, saving without them: " + e, download);
+                        return null;
+                    }
+                    logger.warn("Unable to fetch lyrics, retrying: " + e, download);
+                    pause(1500L * attempt);
+                    waitForNetwork();
                 }
             }
         }
 
+        final Object pageTrackLock = new Object();
         JSONObject pageTrackResults;
 
         //deezer.pageTrack results (fetched once), sets privateJson
         private JSONObject pageTrack() throws Exception {
-            if (pageTrackResults == null) {
-                JSONObject raw = deezer.callGWAPI("deezer.pageTrack", "{\"sng_id\": \"" + download.trackId + "\"}");
-                pageTrackResults = raw.getJSONObject("results");
-                privateJson = pageTrackResults.optJSONObject("DATA");
+            synchronized (pageTrackLock) {
+                if (pageTrackResults == null) {
+                    JSONObject raw = deezer.callGWAPI("deezer.pageTrack", "{\"sng_id\": \"" + download.trackId + "\"}");
+                    pageTrackResults = raw.getJSONObject("results");
+                    privateJson = pageTrackResults.optJSONObject("DATA");
+                }
+                return pageTrackResults;
             }
-            return pageTrackResults;
         }
 
         void stopDownload() {
             stopDownload = true;
+            synchronized (this) {
+                notifyAll();
+            }
         }
 
-        //Clean stop/exit
-        private void exit() {
-            updateQueueWrapper();
-        }
+    }
 
+    //The stream address isn't valid (anymore)
+    static class AddressExpired extends Exception {
+        AddressExpired(String message) {
+            super(message);
+        }
     }
 
     //500ms loop to update notifications and UI
@@ -1005,12 +1231,15 @@ public class DownloadService extends Service {
             Bundle b = new Bundle();
             ArrayList<Bundle> down = new ArrayList<>();
             for (int i = 0; i < threads.size(); i++) {
-                //Create bundle
                 Download download = threads.get(i).download;
+                //Prepared ahead, still queued for the user
+                if (download.state == Download.DownloadState.NONE && !threads.get(i).finished) continue;
+                //Create bundle
                 down.add(createProgressBundle(download));
                 //Notification
                 updateNotification(download);
             }
+            if (down.isEmpty()) return;
             b.putParcelableArrayList("downloads", down);
             sendMessage(SERVICE_ON_PROGRESS, b);
         }
@@ -1075,6 +1304,22 @@ public class DownloadService extends Service {
         return new DecimalFormat("#,##0.##").format(size/Math.pow(1024, digitGroups)) + " " + units[digitGroups];
     }
 
+    //Stops preparing tracks that were taken off the queue and deletes their partial files from the cache
+    private void forgetRemoved(java.util.Set<String> ids) {
+        for (DownloadThread t : threads) {
+            if (ids.contains(Integer.toString(t.download.id))) t.stopDownload();
+        }
+        requests.execute(() -> {
+            File[] files = getCacheDir().listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                String name = f.getName();
+                int end = name.indexOf('_');
+                if (end > 0 && name.contains(".ENC") && ids.contains(name.substring(0, end))) f.delete();
+            }
+        });
+    }
+
     //Handler for incoming messages
     class IncomingHandler extends Handler {
         IncomingHandler(Context context) {
@@ -1106,7 +1351,10 @@ public class DownloadService extends Service {
 
                 //Load settings
                 case SERVICE_SETTINGS_UPDATE:
-                    settings = DownloadSettings.fromBundle(msg.getData());
+                    DownloadSettings updated = DownloadSettings.fromBundle(msg.getData());
+                    //Unreadable, keep the ones from before
+                    if (updated == null) break;
+                    settings = updated;
                     deezer.arl = settings.arl;
                     deezer.contentLanguage = settings.deezerLanguage;
                     break;
@@ -1132,6 +1380,7 @@ public class DownloadService extends Service {
                     }
                     //Remove from DB
                     db.delete("Downloads", "id == ?", new String[]{Integer.toString(downloadId)});
+                    forgetRemoved(java.util.Collections.singleton(Integer.toString(downloadId)));
                     updateState();
                     break;
 
@@ -1143,6 +1392,7 @@ public class DownloadService extends Service {
                         if (d.state == Download.DownloadState.DEEZER_ERROR || d.state == Download.DownloadState.ERROR) {
                             //Retry only failed
                             d.state = Download.DownloadState.NONE;
+                            d.autoRetries = 0;
                             downloads.set(i, d);
                             //Update DB
                             ContentValues values = new ContentValues();
@@ -1165,7 +1415,10 @@ public class DownloadService extends Service {
                     //Rebuild list in one pass instead of removing one by one (O(n^2) on long lists)
                     ArrayList<Download> kept = new ArrayList<>(downloads.size());
                     ArrayList<String> removedIds = new ArrayList<>();
+                    //The database knows running downloads as queued, they stay
+                    StringBuilder busy = new StringBuilder();
                     for (Download d : downloads) {
+                        if (d.active && d.state != state) busy.append(busy.length() == 0 ? "" : ",").append(d.id);
                         if (d.state == state) removedIds.add(Integer.toString(d.id));
                         else kept.add(d);
                     }
@@ -1177,10 +1430,11 @@ public class DownloadService extends Service {
                         db.delete("Downloads", "id IN (" + placeholders + ")", batch.toArray(new String[0]));
                     }
                     //Delete from DB, done downloads after app restart aren't in downloads array
-                    db.delete("Downloads", "state == ?", new String[]{Integer.toString(msg.getData().getInt("state"))});
+                    db.delete("Downloads", "state == ? AND id NOT IN (" + busy + ")", new String[]{Integer.toString(msg.getData().getInt("state"))});
                     //Save
                     db.setTransactionSuccessful();
                     db.endTransaction();
+                    forgetRemoved(new java.util.HashSet<>(removedIds));
                     updateState();
                     break;
 

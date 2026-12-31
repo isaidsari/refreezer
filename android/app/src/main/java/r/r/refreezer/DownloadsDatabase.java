@@ -34,7 +34,12 @@ public class DownloadsDatabase extends SQLiteOpenHelper {
                 "mediaVersion TEXT, title TEXT, image TEXT, trackToken TEXT, streamTrackId TEXT);");
     }
 
-
+    //Every added track is looked up first. Without an index that reads the whole table each time,
+    //a long playlist froze the app for seconds
+    @Override
+    public void onOpen(SQLiteDatabase db) {
+        if (!db.isReadOnly()) db.execSQL("CREATE INDEX IF NOT EXISTS DownloadsTrack ON Downloads (trackId);");
+    }
 
     //TODO: Currently does nothing
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {

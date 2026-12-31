@@ -34,12 +34,12 @@ public class DeezerDecryptor {
      * Decrypts a file by reading it in chunks and decrypting every 3rd chunk of exactly 2048 bytes.
      * @param inputFilename The input file to decrypt
      * @param outputFilename The output file to write the decrypted data
+     * The output isn't synced to the storage, tags are written to it next.
      * @throws IOException If an I/O error occurs
      */
     public void decryptFile(String inputFilename, String outputFilename) throws IOException {
-        FileOutputStream fileOutputStream = new FileOutputStream(outputFilename);
         try (InputStream fis = new BufferedInputStream(new FileInputStream(inputFilename), 64 * 1024);
-             OutputStream fos = new BufferedOutputStream(fileOutputStream, 64 * 1024)) {
+             OutputStream fos = new BufferedOutputStream(new FileOutputStream(outputFilename), 64 * 1024)) {
             byte[] buffer = new byte[2048];
             int bytesRead;
             int chunkCounter = 0;
@@ -52,10 +52,6 @@ public class DeezerDecryptor {
                 fos.write(buffer, 0, bytesRead);
                 chunkCounter++;
             }
-            fos.flush();
-            fileOutputStream.getFD().sync();
-        } catch (IOException e) {
-            throw e;
         }
     }
 
