@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/cache.dart';
 import '../translations.i18n.dart';
+import '../utils/json_file.dart';
 
 part 'definitions.g.dart';
 

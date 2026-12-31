@@ -1,12 +1,14 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:refreezer/api/cache.dart';
 import 'package:refreezer/api/deezer.dart';
 import 'package:refreezer/api/definitions.dart';
+import 'package:refreezer/settings.dart';
 import 'package:refreezer/ui/login_screen.dart';
 import 'package:refreezer/ui/updater.dart';
 import 'package:refreezer/utils/json_file.dart';
@@ -62,6 +64,55 @@ void main() {
         expect(File('$path.broken').readAsStringSync(), broken);
       }
       expect(await JsonFile.read('${dir.path}/none.json'), null);
+    });
+  });
+
+  group('Start with damaged files', () {
+    late Directory dir;
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      dir = Directory.systemTemp.createTempSync('start');
+      final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (c) async => dir.path);
+      m.setMockMethodCallHandler(const MethodChannel('r.r.refreezer/system'), (c) async => '/music');
+      m.setMockMethodCallHandler(const MethodChannel('r.r.refreezer/native'), (c) async => null);
+    });
+    tearDown(() async {
+      await Future.delayed(const Duration(milliseconds: 50));
+      dir.deleteSync(recursive: true);
+    });
+
+    test('settings cut off in the middle', () async {
+      for (final broken in ['', '{"arl":"abc","downloadThr']) {
+        File('${dir.path}/settings.json').writeAsStringSync(broken);
+        final s = await Settings().loadSettings();
+        expect(s.downloadPath, '/music');
+        expect(s.arl, null);
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    });
+
+    test('settings with a value this version does not know keep the login', () async {
+      File('${dir.path}/settings.json').writeAsStringSync('{"arl":"abc","wifiQuality":"NEW_QUALITY"}');
+      final s = await Settings().loadSettings();
+      expect(s.arl, 'abc');
+      expect(s.wifiQuality, AudioQuality.MP3_320);
+    });
+
+    test('good settings load as they are and stay the same after a save', () async {
+      settings = Settings.fromJson({'arl': 'abc', 'downloadThreads': 4, 'mobileQuality': 'MP3_128'});
+      await settings.save();
+      final s = await Settings().loadSettings();
+      expect(jsonEncode(s.toJson()), jsonEncode(settings.toJson()));
+    });
+
+    test('cache cut off in the middle', () async {
+      File('${dir.path}/metacache.json').writeAsStringSync('{"history":[{"id":"1"');
+      final c = await Cache.load();
+      expect(c.history, isEmpty);
+      c.threadsWarning = true;
+      await c.save();
+      expect((await Cache.load()).threadsWarning, true);
     });
   });
 

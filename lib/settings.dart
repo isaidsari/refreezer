@@ -209,7 +209,7 @@ class Settings {
     if (arl is String) s.arl = arl;
     //Set default path, because async
     s.downloadPath = await Native.musicDirectory;
-    s.save();
+    await JsonFile.write(await getPath(), s);
     return s;
   }
 
