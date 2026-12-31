@@ -907,7 +907,7 @@ class HomePage {
 
   Future save() async {
     String path = await _getPath();
-    await File(path).writeAsString(jsonEncode(toJson()));
+    await JsonFile.write(path, this);
   }
 
   Future<HomePage> load() async {

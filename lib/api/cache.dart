@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:json_annotation/json_annotation.dart';
+import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/definitions.dart';
+import '../utils/json_file.dart';
 
 part 'cache.g.dart';
 
@@ -102,24 +103,22 @@ class Cache {
   }
 
   static Future<Cache> load() async {
-    File file = File(await Cache.getPath());
-    //Doesn't exist, create new
-    if (!(await file.exists())) {
-      Cache c = Cache();
-      await c.save();
-      return c;
+    final saved = await JsonFile.read(await Cache.getPath());
+    if (saved != null) {
+      try {
+        return Cache.fromJson(saved);
+      } catch (e, st) {
+        Logger.root.severe('Cache has unknown values, starting a new one', e, st);
+      }
     }
-    Map<String, dynamic> cacheJson = {};
-    String fileContent = await file.readAsString();
-    if (fileContent.isNotEmpty) {
-      cacheJson = jsonDecode(fileContent);
-    }
-    return Cache.fromJson(cacheJson);
+    //Doesn't exist (or can't be used), create new
+    Cache c = Cache.fromJson({});
+    await c.save();
+    return c;
   }
 
   Future save() async {
-    File file = File(await Cache.getPath());
-    file.writeAsString(jsonEncode(toJson()));
+    await JsonFile.write(await Cache.getPath(), this);
   }
 
   //JSON

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'api/download.dart';
 import 'service/audio_service.dart';
 import 'utils/app_icon_changer.dart';
+import 'utils/json_file.dart';
 import 'utils/native.dart';
 
 part 'settings.g.dart';
@@ -195,13 +195,18 @@ class Settings {
 
   //Load settings/init
   Future<Settings> loadSettings() async {
-    String path = await getPath();
-    File f = File(path);
-    if (await f.exists()) {
-      String data = await f.readAsString();
-      return Settings.fromJson(jsonDecode(data));
+    final saved = await JsonFile.read(await getPath());
+    if (saved != null) {
+      try {
+        return Settings.fromJson(saved);
+      } catch (e, st) {
+        Logger.root.severe('Settings have unknown values, using defaults', e, st);
+      }
     }
     Settings s = Settings.fromJson({});
+    //Stay logged in
+    final arl = saved?['arl'];
+    if (arl is String) s.arl = arl;
     //Set default path, because async
     s.downloadPath = await Native.musicDirectory;
     s.save();
@@ -209,8 +214,7 @@ class Settings {
   }
 
   Future save() async {
-    File f = File(await getPath());
-    await f.writeAsString(jsonEncode(toJson()));
+    await JsonFile.write(await getPath(), this);
     downloadManager.updateServiceSettings();
   }
 
