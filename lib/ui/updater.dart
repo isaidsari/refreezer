@@ -249,17 +249,34 @@ class ReFreezerLatest {
     required this.downloads,
   }) : version = Version.tryParse(versionString) ?? Version.parse('0.0.0');
 
-  static Future<ReFreezerLatest> fetch() async {
-    http.Response res = await http.get(
-      Uri.parse(
-        'https://api.github.com/repos/DJDoubleD/refreezer/releases/latest',
-      ),
-      headers: {'Accept': 'application/vnd.github.v3+json'},
-    );
+  //Where this build comes from. An APK of another repository is signed with another key,
+  //Android refuses to install it over this one
+  static const String repository = String.fromEnvironment(
+    'updateRepository',
+    defaultValue: 'isaidsari/refreezer',
+  );
 
+  static Future<ReFreezerLatest> fetch({http.Client? client}) async {
+    final uri = Uri.parse(
+      'https://api.github.com/repos/$repository/releases/latest',
+    );
+    const headers = {'Accept': 'application/vnd.github.v3+json'};
+    final http.Response res =
+        await (client?.get(uri, headers: headers) ??
+                http.get(uri, headers: headers))
+            .timeout(const Duration(seconds: 30));
+
+    //Nothing released yet
+    if (res.statusCode == 404) {
+      return ReFreezerLatest(
+        versionString: '0.0.0',
+        changelog: '',
+        downloads: [],
+      );
+    }
     if (res.statusCode != 200) {
       throw Exception(
-        'Failed to load latest version from Github API: $res.statusCode $res.statusMessage',
+        'Failed to load latest version from Github API: ${res.statusCode} ${res.reasonPhrase}',
       );
     }
 
@@ -280,8 +297,12 @@ class ReFreezerLatest {
         .toList();
 
     return ReFreezerLatest(
-      versionString: data['tag_name'],
-      changelog: data['body'],
+      //Tags are often written with a v in front
+      versionString: (data['tag_name'] as String).replaceFirst(
+        RegExp('^v', caseSensitive: false),
+        '',
+      ),
+      changelog: data['body'] ?? '',
       downloads: downloads,
     );
   }
